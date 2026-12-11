@@ -2,7 +2,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <poll.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -143,15 +143,14 @@ class FpgaUdpClient {
         reinterpret_cast<const sockaddr*>(&peer_addr_), sizeof(peer_addr_));
     if (sent != static_cast<ssize_t>(tx.size())) return false;
 
-    pollfd pfd{};
-    pfd.fd = fd_;
-    pfd.events = POLLIN;
-    // poll() tiene resolución de ms; para sub-ms usamos ppoll() con timespec en nanosegundos
-    timespec ts{};
-    ts.tv_sec = 0;
-    ts.tv_nsec = static_cast<long>(timeout_us) * 1000L;
-    const int ready = ::ppoll(&pfd, 1, &ts, nullptr);
-    if (ready <= 0 || !(pfd.revents & POLLIN)) return false;
+    fd_set readfds;
+    FD_ZERO(&readfds);
+    FD_SET(fd_, &readfds);
+    timeval tv{};
+    tv.tv_sec = timeout_us / 1000000;
+    tv.tv_usec = timeout_us % 1000000;
+    const int ready = ::select(fd_ + 1, &readfds, nullptr, nullptr, &tv);
+    if (ready <= 0 || !FD_ISSET(fd_, &readfds)) return false;
 
     std::array<uint8_t, kRxPacketBytes> rx{};
     const ssize_t recvd = ::recv(fd_, rx.data(), rx.size(), MSG_DONTWAIT);

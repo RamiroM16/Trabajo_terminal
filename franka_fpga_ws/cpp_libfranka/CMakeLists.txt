@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.10)
 project(panda_fpga_controller LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -9,6 +9,11 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Embebe RPATH de libfranka (ej. /opt/ros/noetic/lib) para ejecutar ./panda_controller
+# sin necesidad de hacer source a ROS 1 ni modificar LD_LIBRARY_PATH
+set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+
 find_package(Threads REQUIRED)
 
 # 1. Pruebas unitarias offline (compilan SIEMPRE, incluso sin libfranka instalado)
@@ -18,13 +23,30 @@ target_link_libraries(test_offline_logic PRIVATE Threads::Threads)
 target_compile_options(test_offline_logic PRIVATE -O3 -Wall -Wextra -Wpedantic)
 
 # 2. Controlador fisico para la PC del laboratorio con libfranka 0.9.0-1
-find_package(Franka 0.9.0 QUIET)
+# Busca automaticamente tanto en rutas estandar del sistema como en instalaciones ROS apt (/opt/ros/*)
+find_package(Franka QUIET
+  PATHS
+    /opt/ros/noetic
+    /opt/ros/melodic
+    /opt/ros/humble
+    /opt/ros/jazzy
+    /usr/local
+    /usr
+)
+
 if(Franka_FOUND)
-  message(STATUS "libfranka encontrada (${Franka_VERSION}) — compilando ejecutable panda_controller")
+  message(STATUS "libfranka encontrada (${Franka_VERSION}) en ${Franka_DIR} — compilando panda_controller")
   add_executable(panda_controller src/panda_controller.cpp)
   target_include_directories(panda_controller PRIVATE include)
-  target_link_libraries(panda_controller PRIVATE Franka::Franka Threads::Threads)
+  if(TARGET Franka::Franka)
+    target_link_libraries(panda_controller PRIVATE Franka::Franka Threads::Threads)
+  else()
+    target_include_directories(panda_controller PRIVATE ${Franka_INCLUDE_DIRS})
+    target_link_libraries(panda_controller PRIVATE ${Franka_LIBRARIES} Threads::Threads)
+  endif()
   target_compile_options(panda_controller PRIVATE -O3 -Wall -Wextra -Wpedantic)
 else()
-  message(STATUS "libfranka no instalada en esta maquina — compilando solo test_offline_logic (en la PC del lab se compilara panda_controller automaticamente)")
+  message(STATUS "libfranka no encontrada en rutas estandar — compilando solo test_offline_logic.")
+  message(STATUS "Si libfranka esta en una carpeta local (ej. ~/libfranka/build), ejecuta:")
+  message(STATUS "  cmake -DFranka_DIR=/ruta/a/libfranka/build ..")
 endif()
