@@ -135,6 +135,15 @@ tensorboard/
 # Datasets muy pesados generados (>100MB superan el límite de GitHub)
 *.csv
 dataset_ur3_*/
+franka_fpga_ws/data/*.npz
+franka_fpga_ws/data/*.pkl
+franka_fpga_ws/data/*.csv
+
+# Permitir explícitamente tablas de resultados experimentales, metadatos y mallas .obj de MuJoCo
+!franka_fpga_ws/ml_qat/results/*.csv
+!franka_fpga_ws/ml_qat/results_v2/*.csv
+!franka_fpga_ws/data/*_meta.json
+!franka_fpga_ws/sim/models/**/*.obj
 
 # ==============================================================================
 # PYTHON & ENTORNOS VIRTUALES
