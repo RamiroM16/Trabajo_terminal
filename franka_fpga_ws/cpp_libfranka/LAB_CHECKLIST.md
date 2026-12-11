@@ -4,7 +4,9 @@ Guía paso a paso para compilar y ejecutar `./panda_controller` de forma segura 
 
 ---
 
-## 1. Compilación en la PC del laboratorio (sin tocar ROS 1 ni el sistema compartido)
+## 1. Compilación en la PC del laboratorio (sin tocar ROS 1 ni instalar librerías extra)
+
+El código únicamente depende de `g++` (C++17), `cmake >= 3.10`, `make` y `libfranka 0.9.0-1` (no requiere Eigen, Boost, ONNX ni activar ROS 1). `CMakeLists.txt` detecta automáticamente `libfranka` en `/opt/ros/noetic`, `/opt/ros/melodic`, `/opt/ros/humble`, `/opt/ros/jazzy`, `/usr/local` y `/usr`, y embebe el `RPATH` en el binario.
 
 Copia la carpeta `franka_fpga_ws/cpp_libfranka/` a tu directorio de usuario en la PC del laboratorio y compila:
 
@@ -14,6 +16,13 @@ mkdir -p build && cd build
 cmake ..
 make -j$(nproc)
 ```
+
+> **Respaldo si `libfranka` estuviera compilada manualmente en una carpeta local (p. ej. `~/libfranka/build`):**
+> ```bash
+> FRANKA_DIR=$(dirname $(find /opt /usr ~ -name "FrankaConfig.cmake" 2>/dev/null | head -n 1))
+> cmake -DFranka_DIR="$FRANKA_DIR" ..
+> make -j$(nproc)
+> ```
 
 Verifica que se generaron **dos ejecutables** sin errores:
 1. `./test_offline_logic` (pruebas unitarias)

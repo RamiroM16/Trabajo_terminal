@@ -75,8 +75,9 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 - Implementado en [`cpp_libfranka/`](cpp_libfranka/) con cero asignaciones dinámicas en el lazo de 1 ms, pre-reserva en RAM, `franka::limitRate(franka::kMaxTorqueRate, ...)`, validación de `q_init` + homing, modos `J7_TEST`, `CLASSIC_COLLECT`, `SHADOW` y `FPGA_CONTROL` (*crossfade* 3 s + *software watchdog* + guardado seguro en `Ctrl+C`).
 - Verificación previa al laboratorio:
   - 4/4 pruebas unitarias C++ aprobadas con 0 warnings ([`tests/test_offline_logic.cpp`](cpp_libfranka/tests/test_offline_logic.cpp)): dinámica column-major, homing + continuidad + rechazo de postura insegura, trama 38B/17B + CRC-8 + loopback UDP y escritura CSV.
-  - Verificación estricta de compilación de [`src/panda_controller.cpp`](cpp_libfranka/src/panda_controller.cpp) contra firmas de `libfranka 0.9.0` (`-Wall -Wextra -Wpedantic`).
-- Guía de laboratorio y conversor listos: [`cpp_libfranka/LAB_CHECKLIST.md`](cpp_libfranka/LAB_CHECKLIST.md) y [`ml_qat/csv_to_dataset_npz.py`](ml_qat/csv_to_dataset_npz.py).
+  - Verificación estricta de compilación de [`src/panda_controller.cpp`](cpp_libfranka/src/panda_controller.cpp) contra firmas exactas de `libfranka 0.9.0` (`-Wall -Wextra -Wpedantic`), sin dependencias externas adicionales (cero Eigen/Boost/ROS).
+  - Auditoría de portabilidad para Ubuntu 18.04/20.04 (GCC 9 / `ros-noetic-libfranka`): autodetección de `/opt/ros/*` + `RPATH` en `CMakeLists.txt` (`CMake >= 3.10`), uso de `select()` POSIX estándar en lugar de `ppoll()` e inclusión explícita de `<algorithm>`.
+- Guía de laboratorio (solo recolección física del `.csv` para traer y procesar en casa en la RTX 4070 Ti) y conversor listos: [`cpp_libfranka/LAB_CHECKLIST.md`](cpp_libfranka/LAB_CHECKLIST.md) y [`ml_qat/csv_to_dataset_npz.py`](ml_qat/csv_to_dataset_npz.py).
 
 ---
 
