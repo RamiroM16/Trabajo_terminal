@@ -1,0 +1,7 @@
+arch_id,parallel_p,num_layers,bram_kb,vectors_tested,outputs_checked,max_abs_err_lsb,rtl_cycles,latency_us_100mhz,latency_us_200mhz,status,verify_time_s
+A1,16,3,2.61,1000,7000,0,320,3.2,1.6,PASS_0_LSB,4.64
+A2,16,3,4.83,1000,7000,0,544,5.44,2.72,PASS_0_LSB,4.78
+A3,16,2,5.79,1000,7000,0,713,7.13,3.56,PASS_0_LSB,4.85
+A8,16,5,32.04,1000,7000,0,2786,27.86,13.93,PASS_0_LSB,6.8
+A9,16,3,22.3,1000,7000,0,1994,19.94,9.97,PASS_0_LSB,5.77
+A10,16,4,108.18,1000,7000,0,8267,82.67,41.34,PASS_0_LSB,10.89

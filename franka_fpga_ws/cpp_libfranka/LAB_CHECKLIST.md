@@ -67,10 +67,12 @@ Valida el *homing* automático suave y el encadenamiento `Poly7` + `Fourier` en 
 ```
 - **Criterio para avanzar:** cero paros por comunicación o discontinuidad de par; visualmente el brazo mantiene holgura clara respecto a la mesa y la columna base.
 
-### Paso D — Recolección Física Oficial del Dataset (18 min @ 1 kHz)
-Con base en nuestro estudio de suficiencia v2 (estancamiento en 15–17 min de `train`), 18 minutos activos (~21 min totales con transiciones) entregan ~**1,080,000 muestras** y ~**60 trayectorias diversas** con 50% de excitación suave de error:
+### Paso D — Recolección Física Oficial del Dataset v2 (18 min @ 1 kHz, Ley Maestra PD en Espacio de Par)
+Tras la primera captura física (`panda_real_18min.csv`), se actualizó [`panda_types.hpp`](include/panda_types.hpp) a la ley **Feedforward Dinámico + PD directo en espacio de par** (`tau_maestro = M(q)*ddq_d + C(q,dq)*dq + Kp_tau*e + Kd_tau*de`, con `Kp_tau = {180, 180, 150, 150, 60, 50, 25} Nm/rad` y `Kd_tau = {22, 22, 20, 20, 10, 9, 5} Nm·s/rad`). Esto vence la fricción estática real de la muñeca (especialmente J5–J7, donde `libfranka::Model::mass()` entrega $M_{77} \approx 0.0013\text{ kg}\cdot\text{m}^2$ sin armatura artificial) y reduce el error de seguimiento a ~`5–24 mrad` en las 7 articulaciones.
+
+**Antes de correr la captura v2**, recuerda recompilar en la PC del lab (`cd cpp_libfranka/build && make -j$(nproc) && ./test_offline_logic`), validar rápidamente con `J7_TEST` (ahora J7 debe girar visiblemente $\pm 10^\circ$) y ejecutar:
 ```bash
-./panda_controller 172.16.0.2 CLASSIC_COLLECT --duration 1080 --excitation 1.0 --seed 101 --out panda_real_18min.csv
+./panda_controller 172.16.0.2 CLASSIC_COLLECT --duration 1080 --excitation 1.0 --seed 202 --out panda_real_18min_v2.csv
 ```
 - *Nota de seguridad:* si en cualquier momento quieres detener la grabación antes de tiempo, presiona **`Ctrl+C`** una sola vez; el programa finalizará el movimiento suavemente y **guardará en el CSV todo lo grabado hasta ese segundo**.
 - *Si `excitation 1.0` se siente ligeramente brioso en físico*, puedes bajar a `--excitation 0.7` (sigue excitando $(e, \dot{e})$ limpiamente).

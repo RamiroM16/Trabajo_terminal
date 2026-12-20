@@ -51,13 +51,20 @@ constexpr std::array<Vec7, 5> kSafeCenterPostures = {{
     {-0.35,  0.20,  0.30, -1.60, -0.30,  2.10, -0.20},
 }};
 
-// Ganancias nominales en espacio de aceleración para Par Calculado sin gravedad:
-//   tau_maestro = M(q) * (ddq_d + Kp * e + Kd * de) + C(q, dq) * dq
-// Amortiguamiento crítico Kd = 2 * sqrt(Kp)
-constexpr Vec7 kKpNominal = {120.0, 120.0, 100.0, 100.0, 80.0, 80.0, 60.0};
-constexpr Vec7 kKdNominal = {
-    21.908902300206645, 21.908902300206645, 20.0, 20.0,
-    17.88854381999832,  17.88854381999832,  15.491933384829668};
+// Ganancias nominales en ESPACIO DE PAR (Feedforward dinámico + PD directo sin gravedad):
+//   tau_maestro = M(q) * ddq_d + C(q, dq) * dq + Kp_tau * e + Kd_tau * de
+// Justificación experimental (Sim-to-Real): libfranka::Model::mass() entrega la inercia
+// física real sin armatura artificial (M_77 ~ 0.0013 kg*m^2); multiplicar Kp por M(q)
+// producía rigidez insuficiente en la muñeca (J7 ~ 0.08 Nm/rad < fricción estática).
+// Con PD directo en espacio de par se vence la fricción real de J5-J7, se reduce
+// drásticamente el RMSE de seguimiento y se simplifica el mapeo neuronal de (e, de).
+// Referencia de razones D/K amortiguadas basadas en ejemplos oficiales de libfranka.
+constexpr Vec7 kKpTorque = {180.0, 180.0, 150.0, 150.0, 60.0, 50.0, 25.0};  // [Nm/rad]
+constexpr Vec7 kKdTorque = {22.0, 22.0, 20.0, 20.0, 10.0, 9.0, 5.0};        // [Nm*s/rad]
+
+// Alias por compatibilidad con utilidades previas
+constexpr Vec7 kKpNominal = kKpTorque;
+constexpr Vec7 kKdNominal = kKdTorque;
 
 // Umbrales del Software Watchdog en Fase 4 (Sección 8) [Nm]
 constexpr Vec7 kWatchdogTauDiff = {5.0, 5.0, 5.0, 5.0, 2.5, 2.5, 2.5};
@@ -95,8 +102,8 @@ inline Vec7 mat7x7_vec7_col_major(const Mat7x7ColMajor& M, const Vec7& v) noexce
   return out;
 }
 
-// Ley Maestra de Par Calculado SIN gravedad (Pipeline v3.0, Sección 2.1):
-//   tau_maestro = M(q) * (ddq_d + Kp * (q_d - q) + Kd * (dq_d - dq)) + C(q, dq) * dq
+// Ley Maestra Dinámica (Feedforward + PD en espacio de par) SIN gravedad:
+//   tau_maestro = M(q) * ddq_d + C(q, dq) * dq + Kp_tau * (q_d - q) + Kd_tau * (dq_d - dq)
 // 100% estática en pila, cero asignaciones dinámicas.
 inline Vec7 compute_master_torque(
     const Mat7x7ColMajor& mass_col_major,
@@ -106,17 +113,13 @@ inline Vec7 compute_master_torque(
     const Vec7& q_d,
     const Vec7& dq_d,
     const Vec7& ddq_d,
-    const Vec7& kp = kKpNominal,
-    const Vec7& kd = kKdNominal) noexcept {
-  Vec7 a_cmd{};
+    const Vec7& kp_tau = kKpTorque,
+    const Vec7& kd_tau = kKdTorque) noexcept {
+  Vec7 tau = mat7x7_vec7_col_major(mass_col_major, ddq_d);
   for (std::size_t j = 0; j < 7; ++j) {
     const double e = q_d[j] - q[j];
     const double de = dq_d[j] - dq[j];
-    a_cmd[j] = ddq_d[j] + kp[j] * e + kd[j] * de;
-  }
-  Vec7 tau = mat7x7_vec7_col_major(mass_col_major, a_cmd);
-  for (std::size_t j = 0; j < 7; ++j) {
-    tau[j] += coriolis[j];
+    tau[j] += coriolis[j] + kp_tau[j] * e + kd_tau[j] * de;
     tau[j] = std::clamp(tau[j], -kTauMax[j], kTauMax[j]);
   }
   return tau;

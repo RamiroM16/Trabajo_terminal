@@ -81,8 +81,50 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 5 — Motor Parametrizable SystemVerilog, Verificación *Bit-Exact* (0 LSB) y Puente HPS (DE25-Nano)
+
+- **Exportador automático ([`fpga/export_to_fpga.py`](fpga/export_to_fpga.py)):** convierte cualquier `A*_integer_only.npz` + `input_quantizer.npz` en:
+  - `fc*_w.mem` (pesos `int8` empaquetados a $P=16$ lanes/palabra hex para BRAM M20K vía `$readmemh`) y `fc*_b.mem` (sesgos `int32`).
+  - `arch_params.svh` (parámetros de compilación RTL: dimensiones, `NUM_LAYERS`, `HAS_SKIP`, `M0`, `SHIFT`).
+  - `input_scaler.txt` (70 flotantes para `./panda_controller` en C++).
+  - `test_vectors_in.mem` y `test_vectors_gold.mem` (1,000 vectores reales de `Test` incluyendo 3 casos frontera `0`, `+127`, `-127`).
+- **RTL Parametrizable SystemVerilog ([`fpga/rtl/`](fpga/rtl/)):**
+  - [`mlp_layer_mac.sv`](fpga/rtl/mlp_layer_mac.sv): motor MAC paralelo ($P=16$ multiplicadores `int8 × int9`), ROMs inferidas en `M20K`, acumulador `int32`, ReLU y re-escalado entero `((acc * M0) + (1 <<< (SHIFT-1))) >>> SHIFT`, soporte nativo de atajo residual entero (`HAS_SKIP=1` para `A9`) y salida `uint8` oculta / `int16` final.
+  - [`panda_mlp_core.sv`](fpga/rtl/panda_mlp_core.sv): instancia automáticamente de 2 a 5 capas según `arch_params.svh`.
+  - [`panda_mlp_avalon_mm.sv`](fpga/rtl/panda_mlp_avalon_mm.sv): esclavo Avalon-MM de 32 bits con contador de ciclos en hardware listo para Platform Designer (Qsys) en la Terasic DE25-Nano.
+- **Verificación *Bit-Exact* 0 LSB en Verilator 5.055 ([`fpga/run_all_rtl_verification.py`](fpga/run_all_rtl_verification.py)):**
+  - Evaluadas las 5 arquitecturas Top Pareto (`A1, A2, A3, A9, A10`) + contraste profundo (`A8`) sobre **1,000 vectores × 7 salidas = 7,000 pares `int16` cada una (42,000 salidas verificadas en total)**: **Max Abs Error = `0 LSB` en las 6 arquitecturas** (`PASS_BIT_EXACT_0_LSB`).
+  - Ciclos exactos medidos en RTL ($P=16$): **A1** `320` (`3.20 µs` @ 100 MHz), **A2** `544` (`5.44 µs`), **A3** `713` (`7.13 µs`), **A9** `1,994` (`19.94 µs`), **A8** `2,786` (`27.86 µs`), **A10** `8,267` (`82.67 µs`).
+  - Reporte guardado en [`fpga/generated/rtl_verification_report.csv`](fpga/generated/rtl_verification_report.csv).
+- **Puente HPS ARM y Scripts Quartus Prime Pro:**
+  - [`fpga/hps_bridge/fpga_udp_bridge.c`](fpga/hps_bridge/fpga_udp_bridge.c): compilado con `-O3 -Wall -Wextra -Wpedantic` (0 warnings) y validado en prueba UDP loopback 38 B $\to$ 17 B + CRC-8.
+  - [`fpga/quartus/create_de25_project.tcl`](fpga/quartus/create_de25_project.tcl), [`timing.sdc`](fpga/quartus/timing.sdc) y [`DE25_NANO_SETUP.md`](fpga/quartus/DE25_NANO_SETUP.md) listos para síntesis en Agilex 5 (`A5EB013BB23BE4SR1`).
+
+---
+
+## Etapa 6 — Primera Captura Física Real (`panda_real_18min`), Hallazgo Sim-to-Real, Entrenamiento QAT Real v1 y Mejora de Ley Maestra v2
+
+- **Recolección física exitosa en el Franka Emika Panda del laboratorio (`libfranka 0.9.0-1`, 1 kHz):**
+  - Artefactos: [`data/panda_real_18min.csv`](data/panda_real_18min.csv) (`847 MB`, `1,272,740` pasos continuos = 21.21 min totales), convertido mediante [`ml_qat/csv_to_dataset_npz.py`](ml_qat/csv_to_dataset_npz.py) a [`data/panda_real_18min.npz`](data/panda_real_18min.npz) (`1,091,849` muestras activas = 18.20 min en 56 trayectorias: `735,989` Train / `165,284` Val / `190,576` Test, 0 NaN/Inf).
+  - **Desempeño real en tiempo real del ejecutable C++17:** latencia del callback de 1 kHz en la PC del laboratorio: **media `15.10 µs`**, **P99 `22.13 µs`**, **P99.9 `35.21 µs`**, **máximo `73.87 µs`** (mejorando la referencia estimada de `~25 µs`).
+- **Hallazgo científico Sim-to-Real (Inercia real de muñeca vs. `armature` de MuJoCo):**
+  - En MuJoCo Menagerie (`panda_torque_scene.xml`), `armature="0.1"` infla la inercia de la muñeca ($M_{77} \approx 0.102\text{ kg}\cdot\text{m}^2$), mientras que `libfranka::Model::mass()` devuelve la inercia física real sin armatura ($M_{77} \approx 0.0013\text{ kg}\cdot\text{m}^2$).
+  - Al multiplicar $M(q) \cdot K_p$ en la ley v1 (`Kp = {120..60}`), la rigidez efectiva en el robot físico resultó muy baja en la muñeca (`J5: 0.63`, `J6: 0.88`, `J7: 0.08 Nm/rad`), provocando que **J7 no venciera su fricción estática real** (recorrido total `0.006 rad`, `e_rms = 1.486 rad`) y que errores grandes en J5–J7 (`±1–3 rad`) generaran aceleraciones comandadas enormes (`±100–200 rad/s²`) acopladas no linealmente sobre J1–J4 a través de los términos fuera de diagonal de $M(q)$.
+- **Entrenamiento QAT Integer-Only sobre datos físicos reales v1 ([`ml_qat/results_real_v1/`](ml_qat/results_real_v1/)):**
+  - Se añadió soporte `--skip-closed-loop` y métricas por articulación a [`ml_qat/train_pareto_and_sufficiency.py`](ml_qat/train_pareto_and_sufficiency.py).
+  - **Estudio de Suficiencia real (`A5`):** meseta clara hacia `10–12 min` de Train (`2.39 min: 0.759 Nm` $\to$ `6.84 min: 0.617 Nm` $\to$ `9.98 min: 0.570 Nm` $\to$ `12.27 min: 0.573 Nm`), validando empíricamente la duración de 18 min físicos.
+  - **Embudo Pareto real (`A1–A10`, 60 ép FP32 + 40 ép QAT en RTX 4070 Ti):** las arquitecturas compactas superaron en generalización a `A10` (`108 KB`, `Test = 0.6245 Nm`, `gap = 2.78x`):
+    - Frontera de Pareto real: **`A1`** (`2.61 KB`, `INT8 = 0.5882 Nm`, `gap = 1.33x`), **`A3`** (`5.79 KB`, `FP32 = 0.5732` $\to$ `INT8 = 0.5734 Nm`, `gap = 1.48x`, `par = 0.00038 Nm`) y **`A5`** (`13.61 KB`, `INT8 = 0.5726 Nm`, `gap = 1.70x`).
+  - **Gráficas reales:** [`ml_qat/results_real_v1/data_sufficiency_curve.png`](ml_qat/results_real_v1/data_sufficiency_curve.png) y [`ml_qat/results_real_v1/pareto_10_architectures.png`](ml_qat/results_real_v1/pareto_10_architectures.png).
+- **Verificación RTL *Bit-Exact* `0 LSB` sobre pesos entrenados con datos físicos reales ([`fpga/generated_real_v1/`](fpga/generated_real_v1/)):**
+  - Verificadas en Verilator 5.055 las 6 arquitecturas (`A1, A2, A3, A5, A9, A10`) $\times$ 1,000 vectores reales de Test = **42,000 salidas `int16`, `MaxErr = 0 LSB` en todas** (`A1: 3.20 µs`, `A2: 5.44 µs`, `A3: 7.13 µs`, `A5: 13.26 µs`, `A9: 19.94 µs`, `A10: 82.67 µs` @ 100 MHz). Reporte: [`fpga/generated_real_v1/rtl_verification_report.csv`](fpga/generated_real_v1/rtl_verification_report.csv).
+- **Actualización de la Ley Maestra C++17 para Captura Física v2 (mejor seguimiento y menor RMSE neuronal):**
+  - Se actualizó [`cpp_libfranka/include/panda_types.hpp`](cpp_libfranka/include/panda_types.hpp) a **Feedforward Dinámico + PD directo en espacio de par** ($\tau_{\text{maestro}} = M(q)\ddot{q}_d + C(q,\dot{q})\dot{q} + K_{p,\tau} e + K_{d,\tau}\dot{e}$) con `kKpTorque = {180, 180, 150, 150, 60, 50, 25} Nm/rad` y `kKdTorque = {22, 22, 20, 20, 10, 9, 5} Nm·s/rad`.
+  - Validación en MuJoCo con fricción Coulomb simulada (`1.2–0.6 Nm`): error global **`10.38 mrad`** (`J5: 10.0 mrad`, `J6: 11.7 mrad`, `J7: 20.1 mrad`, $\max|\dot{\tau}| = 7.8\text{ Nm/s}$). Pruebas unitarias C++ (`test_offline_logic.cpp`, incluyendo prueba explícita de `M_77 = 0.0013`) aprobadas 4/4 con 0 warnings.
+
+---
+
 ## Próximas Etapas Pendientes
-- [ ] **Etapa 5 (Laboratorio):** Recolección física de 18 min a 1 kHz en el Franka Emika Panda (`CLASSIC_COLLECT`) y re-entrenamiento QAT sobre datos reales.
-- [ ] **Etapa 6 (FPGA DE25-Nano):** Motor matricial parametrizable en SystemVerilog, verificación *bit-exact* (0 LSB), síntesis en Quartus Prime Pro (reportes de BRAM/DSP/Fmax/Power Analyzer) y puente UDP en HPS ARM.
-- [ ] **Etapa 7 (Despliegue Físico):** Validación en `SHADOW` y control autónomo `FPGA_CONTROL` del Top 4–5 sobre el Panda real.
+- [ ] **Etapa 6b (Laboratorio — Captura Física v2):** Recompilar `cpp_libfranka/` en la PC del lab, ejecutar `J7_TEST` + captura `panda_real_18min_v2.csv` con la ley PD directa en espacio de par y re-entrenar `A1–A10` + re-exportar `.mem` para máxima precisión en las 7 articulaciones.
+- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro (reportes reales ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer), carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.

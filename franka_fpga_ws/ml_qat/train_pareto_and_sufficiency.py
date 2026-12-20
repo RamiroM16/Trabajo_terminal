@@ -262,9 +262,10 @@ def evaluate_closed_loop_mujoco(
     }
 
 
-def plot_data_sufficiency(df_suf: pd.DataFrame, out_path: Path) -> None:
+def plot_data_sufficiency(df_suf: pd.DataFrame, out_path: Path, has_closed_loop: bool = True) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.6))
-    fig.suptitle("Estudio de Suficiencia de Datos (Arquitectura Central A5: 128→64, QAT Integer-Only)", fontweight="bold")
+    subtitle = "Dataset Real Franka Panda" if not has_closed_loop else "Simulación MuJoCo 1 kHz"
+    fig.suptitle(f"Estudio de Suficiencia de Datos — {subtitle} (A5: 128→64, QAT Integer-Only)", fontweight="bold")
 
     mins = df_suf["train_minutes"].values
     axes[0].plot(mins, df_suf["fp32_test_rmse_nm"], "o--", color="#64748B", label="FP32 (Test Offline)", linewidth=1.8)
@@ -275,10 +276,16 @@ def plot_data_sufficiency(df_suf: pd.DataFrame, out_path: Path) -> None:
     axes[0].grid(True, alpha=0.3)
     axes[0].legend()
 
-    axes[1].plot(mins, df_suf["cl_rmse_mrad"], "D-", color="#D97706", linewidth=2.2, label="Lazo Cerrado MuJoCo 1 kHz (INT8)")
+    if has_closed_loop:
+        axes[1].plot(mins, df_suf["cl_rmse_mrad"], "D-", color="#D97706", linewidth=2.2, label="Lazo Cerrado MuJoCo 1 kHz (INT8)")
+        axes[1].set_ylabel("RMSE de Seguimiento Articular [mrad]")
+        axes[1].set_title("Error en Lazo Cerrado (Trayectorias Test Inéditas)")
+    else:
+        axes[1].plot(mins, df_suf["int_train_rmse_nm"], "o--", color="#0F766E", linewidth=1.8, label="Train INT8 [Nm]")
+        axes[1].plot(mins, df_suf["int_test_rmse_nm"], "s-", color="#D97706", linewidth=2.2, label="Test INT8 [Nm]")
+        axes[1].set_ylabel("RMSE de Par [Nm]")
+        axes[1].set_title("Brecha de Generalización (Train vs. Test Real)")
     axes[1].set_xlabel("Duración de entrenamiento [min @ 1 kHz]")
-    axes[1].set_ylabel("RMSE de Seguimiento Articular [mrad]")
-    axes[1].set_title("Error en Lazo Cerrado (Trayectorias Test Inéditas)")
     axes[1].grid(True, alpha=0.3)
     axes[1].legend()
 
@@ -287,9 +294,10 @@ def plot_data_sufficiency(df_suf: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
-def plot_pareto_funnel(df: pd.DataFrame, out_path: Path) -> None:
+def plot_pareto_funnel(df: pd.DataFrame, out_path: Path, has_closed_loop: bool = True) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(13.0, 5.2))
-    fig.suptitle("Embudo Experimental de 10 Arquitecturas QAT Integer-Only (Franka Panda 7 GDL)", fontweight="bold")
+    src_lbl = "Dataset Real Franka Panda 7 GDL" if not has_closed_loop else "Franka Panda 7 GDL (Simulación 1 kHz)"
+    fig.suptitle(f"Embudo Experimental de 10 Arquitecturas QAT Integer-Only — {src_lbl}", fontweight="bold")
 
     fam_colors = {
         "1. Ultraligera": "#0EA5E9",
@@ -324,21 +332,25 @@ def plot_pareto_funnel(df: pd.DataFrame, out_path: Path) -> None:
     axes[0].grid(True, which="both", alpha=0.3)
     axes[0].legend()
 
-    # Panel 2: Closed-Loop Tracking RMSE (MuJoCo 1 kHz) vs Latencia estimada (ciclos @ P=16)
+    # Panel 2: Closed-Loop Tracking RMSE (o Offline INT8 RMSE en dataset real) vs Latencia FPGA
     for _, row in df.iterrows():
         c = fam_colors.get(row["family"], "#334155")
         lat_us = row["cycles_p16"] / 100.0  # a 100 MHz
-        axes[1].scatter(lat_us, row["cl_rmse_mrad"], s=95, color=c, edgecolor="black", zorder=3, label=row["family"])
-        axes[1].annotate(row["arch_id"], (lat_us, row["cl_rmse_mrad"]), xytext=(5, 4), textcoords="offset points", fontsize=9, fontweight="bold")
+        y_val = row["cl_rmse_mrad"] if has_closed_loop else row["int_test_rmse_nm"]
+        axes[1].scatter(lat_us, y_val, s=95, color=c, edgecolor="black", zorder=3, label=row["family"])
+        axes[1].annotate(row["arch_id"], (lat_us, y_val), xytext=(5, 4), textcoords="offset points", fontsize=9, fontweight="bold")
 
-    # Leyenda sin duplicados
     handles, labels = axes[1].get_legend_handles_labels()
     by_label = dict(zip(labels, handles))
     axes[1].legend(by_label.values(), by_label.keys(), fontsize=8, loc="upper right")
     axes[1].set_xscale("log")
     axes[1].set_xlabel("Latencia estimada en FPGA (P=16 MACs @ 100 MHz) [µs, escala log]")
-    axes[1].set_ylabel("RMSE en Lazo Cerrado MuJoCo 1 kHz [mrad]")
-    axes[1].set_title("Seguimiento en Lazo Cerrado vs. Latencia FPGA")
+    if has_closed_loop:
+        axes[1].set_ylabel("RMSE en Lazo Cerrado MuJoCo 1 kHz [mrad]")
+        axes[1].set_title("Seguimiento en Lazo Cerrado vs. Latencia FPGA")
+    else:
+        axes[1].set_ylabel("RMSE de Par en Test Real (INT8) [Nm]")
+        axes[1].set_title("Error de Par Real (INT8) vs. Latencia FPGA")
     axes[1].grid(True, which="both", alpha=0.3)
 
     fig.tight_layout()
@@ -349,7 +361,8 @@ def plot_pareto_funnel(df: pd.DataFrame, out_path: Path) -> None:
 def main():
     parser = argparse.ArgumentParser(description="Estudio de suficiencia de datos y embudo Pareto QAT A1-A10.")
     parser.add_argument("--dataset", type=str, default="franka_fpga_ws/data/panda_sim_15min.npz")
-    parser.add_argument("--test-pkl", type=str, default="franka_fpga_ws/data/panda_sim_15min_test_segments.pkl")
+    parser.add_argument("--test-pkl", type=str, default="", help="Opcional: segmentos Test MuJoCo para lazo cerrado.")
+    parser.add_argument("--skip-closed-loop", action="store_true", help="Omitir evaluación en MuJoCo (ej. dataset físico real).")
     parser.add_argument("--out-dir", type=str, default="franka_fpga_ws/ml_qat/results")
     parser.add_argument("--fp32-epochs", type=int, default=60)
     parser.add_argument("--qat-epochs", type=int, default=40)
@@ -367,15 +380,17 @@ def main():
     art_dir.mkdir(parents=True, exist_ok=True)
 
     data = load_split_dataset(Path(args.dataset))
-    with open(args.test_pkl, "rb") as f:
-        all_test_segments = pickle.load(f)
-    # Seleccionar balanceadamente poly7 + fourier para evaluación rápida en lazo cerrado
-    poly_t = [s for s in all_test_segments if s.traj_type == "poly7"]
-    four_t = [s for s in all_test_segments if s.traj_type == "fourier"]
-    half_k = max(1, args.max_cl_test // 2)
-    test_segments = poly_t[:half_k] + four_t[:half_k]
-
-    sim = PandaTorqueSimulator()
+    has_closed_loop = (not args.skip_closed_loop) and bool(args.test_pkl) and Path(args.test_pkl).exists()
+    test_segments = []
+    sim = None
+    if has_closed_loop:
+        with open(args.test_pkl, "rb") as f:
+            all_test_segments = pickle.load(f)
+        poly_t = [s for s in all_test_segments if s.traj_type == "poly7"]
+        four_t = [s for s in all_test_segments if s.traj_type == "fourier"]
+        half_k = max(1, args.max_cl_test // 2)
+        test_segments = poly_t[:half_k] + four_t[:half_k]
+        sim = PandaTorqueSimulator()
 
     val_mask = data["split"] == 1
     test_mask = data["split"] == 2
@@ -385,18 +400,18 @@ def main():
     X_test, Y_test = data["X"][test_mask], data["Y"][test_mask]
 
     full_train_min = float(np.sum(train_full_mask)) / 60000.0
+    cl_msg = f"{len(test_segments)} tray. lazo cerrado MuJoCo" if has_closed_loop else "modo dataset físico (offline puro)"
     print(
         f"Dataset cargado | Train: {np.sum(train_full_mask):,} ({full_train_min:.2f} min) | "
-        f"Val: {np.sum(val_mask):,} | Test: {np.sum(test_mask):,} "
-        f"({len(test_segments)}/{len(all_test_segments)} tray. lazo cerrado)"
+        f"Val: {np.sum(val_mask):,} | Test: {np.sum(test_mask):,} ({cl_msg})"
     )
 
     # =========================================================================
     # ESTUDIO 1: SUFICIENCIA DE DATOS (sobre arquitectura central A5)
     # =========================================================================
     print("\n=== ESTUDIO 1: SUFICIENCIA DE DATOS (Arquitectura A5: 128->64) ===")
-    cand_targets = [2.0, 4.0, 7.0, 11.0, 16.0]
-    suf_targets = [m for m in cand_targets if m < full_train_min - 1.0] + [full_train_min]
+    cand_targets = [2.0, 4.0, 6.5, 9.5, 16.0]
+    suf_targets = [m for m in cand_targets if m < full_train_min - 1.2] + [full_train_min]
     suf_rows = []
     for t_min in suf_targets:
         sub_mask = select_train_subset_by_duration(data, target_minutes=t_min, seed=args.seed)
@@ -416,7 +431,9 @@ def main():
             batch_size=args.batch_size,
             seed=args.seed,
         )
-        cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim)
+        cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
+            "cl_rmse_mrad": float("nan"), "cl_max_err_mrad": float("nan"), "cl_collisions": 0
+        }
         row = {
             "train_minutes": round(actual_min, 2),
             "train_samples": int(np.sum(sub_mask)),
@@ -425,21 +442,21 @@ def main():
             "fp32_test_rmse_nm": round(res["fp32_test_rmse_nm"], 5),
             "qat_test_rmse_nm": round(res["qat_test_rmse_nm"], 5),
             "int_test_rmse_nm": round(res["int_test_rmse_nm"], 5),
-            "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3),
-            "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2),
-            "cl_collisions": cl["cl_collisions"],
+            "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3) if has_closed_loop else None,
+            "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2) if has_closed_loop else None,
+            "cl_collisions": cl["cl_collisions"] if has_closed_loop else None,
         }
         suf_rows.append(row)
+        cl_str = f" | Lazo Cerrado={row['cl_rmse_mrad']:.2f} mrad (max={row['cl_max_err_mrad']:.2f}, col={cl['cl_collisions']})" if has_closed_loop else ""
         print(
             f"  {actual_min:5.2f} min ({n_tids:2d} tray, {row['train_samples']:9,d} m) | "
             f"Tr={row['int_train_rmse_nm']:.4f} | FP32={row['fp32_test_rmse_nm']:.4f} | "
-            f"INT8={row['int_test_rmse_nm']:.4f} Nm | "
-            f"Lazo Cerrado={row['cl_rmse_mrad']:.2f} mrad (max={row['cl_max_err_mrad']:.2f} mrad, col={cl['cl_collisions']})"
+            f"INT8={row['int_test_rmse_nm']:.4f} Nm{cl_str}"
         )
 
     df_suf = pd.DataFrame(suf_rows)
     df_suf.to_csv(out_dir / "data_sufficiency.csv", index=False)
-    plot_data_sufficiency(df_suf, out_dir / "data_sufficiency_curve.png")
+    plot_data_sufficiency(df_suf, out_dir / "data_sufficiency_curve.png", has_closed_loop=has_closed_loop)
 
     # =========================================================================
     # ESTUDIO 2: EMBUDO PARETO DE LAS 10 ARQUITECTURAS (A1-A10)
@@ -463,7 +480,9 @@ def main():
             batch_size=args.batch_size,
             seed=args.seed,
         )
-        cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim)
+        cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
+            "cl_rmse_mrad": None, "cl_max_err_mrad": None, "cl_max_torque_rate_nms": None, "cl_collisions": None, "cl_stable": None
+        }
 
         # Guardar artefactos enteros exactos y cuantizador de entrada
         res["int_model"].save_npz(art_dir / f"{aid}_integer_only.npz")
@@ -489,25 +508,27 @@ def main():
             "int_test_rmse_nm": round(res["int_test_rmse_nm"], 5),
             "overfit_gap": round(gap, 2),
             "parity_rmse_nm": round(res["qat_vs_int_parity_rmse_nm"], 6),
-            "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3),
-            "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2),
-            "cl_max_rate_nms": round(cl["cl_max_torque_rate_nms"], 2),
+            "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3) if has_closed_loop else None,
+            "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2) if has_closed_loop else None,
+            "cl_max_rate_nms": round(cl["cl_max_torque_rate_nms"], 2) if has_closed_loop else None,
             "cl_collisions": cl["cl_collisions"],
             "cl_stable": cl["cl_stable"],
             "train_s": round(res["train_time_s"], 1),
         }
+        for j_idx in range(7):
+            row[f"int_test_j{j_idx+1}_nm"] = round(float(res["int_test_joint_nm"][j_idx]), 5)
         pareto_rows.append(row)
+        cl_str = f" | Lazo Cerrado={row['cl_rmse_mrad']:5.2f} mrad (max={row['cl_max_err_mrad']:5.2f}, col={cl['cl_collisions']})" if has_closed_loop else ""
         print(
             f"  {aid:3s} ({row['hidden']:16s}) | BRAM={row['bram_kb']:6.2f} KB | "
             f"Tr={row['int_train_rmse_nm']:.4f} | FP32={row['fp32_test_rmse_nm']:.4f} -> "
-            f"INT8={row['int_test_rmse_nm']:.4f} Nm (gap={row['overfit_gap']:.2f}x, par={row['parity_rmse_nm']:.5f}) | "
-            f"Lazo Cerrado={row['cl_rmse_mrad']:5.2f} mrad (max={row['cl_max_err_mrad']:5.2f}, col={cl['cl_collisions']}) | "
+            f"INT8={row['int_test_rmse_nm']:.4f} Nm (gap={row['overfit_gap']:.2f}x, par={row['parity_rmse_nm']:.5f}){cl_str} | "
             f"{row['train_s']:4.1f}s"
         )
 
     df_pareto = pd.DataFrame(pareto_rows)
     df_pareto.to_csv(out_dir / "pareto_10_architectures.csv", index=False)
-    plot_pareto_funnel(df_pareto, out_dir / "pareto_10_architectures.png")
+    plot_pareto_funnel(df_pareto, out_dir / "pareto_10_architectures.png", has_closed_loop=has_closed_loop)
 
     # Identificar automáticamente la Frontera de Pareto (menor BRAM y menor INT8 RMSE)
     pareto_ids = []

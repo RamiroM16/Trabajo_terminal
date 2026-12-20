@@ -52,7 +52,17 @@ static void test_poly7_and_dynamics() {
   const Vec7 tau = compute_master_torque(M, cor, q, dq, q, dq, ddq_d);
   CHECK(std::abs(tau[0] - 8.1) < 1e-12);
   CHECK(std::abs(tau[1] - 4.2) < 1e-12);
-  std::cout << "[OK] test_poly7_and_dynamics (column-major exacto)\n";
+
+  // Verificar PD directo en espacio de par sobre J7 incluso con inercia real pequena (M_77 = 0.0013)
+  Mat7x7ColMajor M_small{};
+  M_small[6 * 7 + 6] = 0.0013;
+  const Vec7 z{};
+  const Vec7 qd_j7 = {0, 0, 0, -1.5, 0, 1.5, 0.1};
+  const Vec7 dqd_j7 = {0, 0, 0, 0, 0, 0, 0.2};
+  const Vec7 tau_j7 = compute_master_torque(M_small, z, q, dq, qd_j7, dqd_j7, z);
+  // Esperado en J7: Kp_tau[6]*0.1 + Kd_tau[6]*0.2 = 25.0*0.1 + 5.0*0.2 = 3.5 Nm
+  CHECK(std::abs(tau_j7[6] - 3.5) < 1e-12);
+  std::cout << "[OK] test_poly7_and_dynamics (column-major + PD directo J7=3.5 Nm exacto)\n";
 }
 
 static void test_planner_homing_and_continuity() {

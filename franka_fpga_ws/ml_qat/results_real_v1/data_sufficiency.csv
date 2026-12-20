@@ -1,0 +1,6 @@
+train_minutes,train_samples,train_trajectories,int_train_rmse_nm,fp32_test_rmse_nm,qat_test_rmse_nm,int_test_rmse_nm,cl_rmse_mrad,cl_max_err_mrad,cl_collisions
+2.39,143625,8,0.31287,0.76234,0.75912,0.75911,,,
+4.02,241490,13,0.4509,0.71045,0.68151,0.68151,,,
+6.84,410685,21,0.38071,0.61638,0.61672,0.61673,,,
+9.98,598564,30,0.35344,0.57075,0.56975,0.56975,,,
+12.27,735989,38,0.33746,0.56859,0.57257,0.57257,,,
