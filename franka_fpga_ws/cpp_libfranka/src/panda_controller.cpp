@@ -203,15 +203,33 @@ int main(int argc, char** argv) {
         return false;
       }
 
-      // Verificar también altura de codo y muñeca (J4..J7) sobre la mesa
+      // Verificar distancia 3D brida <-> hombro (J2) para evitar autocolision con torso/base
+      const auto j2 = model.pose(franka::Frame::kJoint2, q, F_T_EE, EE_T_K);
+      const double dx2 = fx - j2[12];
+      const double dy2 = fy - j2[13];
+      const double dz2 = fz - j2[14];
+      const double d_flange_j2 = std::sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
+      if (d_flange_j2 <= panda_ctrl::kMinFlangeShoulderDist + geom_margin) {
+        if (reason) *reason = "flange_near_shoulder=" + std::to_string(d_flange_j2);
+        return false;
+      }
+
+      // Verificar altura de codo y muñeca (J4..J7) y holgura radial a la columna base (J5..J7)
       const franka::Frame check_frames[4] = {
           franka::Frame::kJoint4, franka::Frame::kJoint5,
           franka::Frame::kJoint6, franka::Frame::kJoint7};
-      for (const auto& fr_id : check_frames) {
-        const auto p = model.pose(fr_id, q, F_T_EE, EE_T_K);
+      for (std::size_t idx_f = 0; idx_f < 4; ++idx_f) {
+        const auto p = model.pose(check_frames[idx_f], q, F_T_EE, EE_T_K);
         if (p[14] <= panda_ctrl::kMinLinkZ + geom_margin) {
           if (reason) *reason = "joint_z_low=" + std::to_string(p[14]);
           return false;
+        }
+        if (idx_f >= 1) {  // J5, J6, J7: evitar que antebrazo/muñeca se acerquen a la base
+          const double pr = std::hypot(p[12], p[13]);
+          if (pr <= panda_ctrl::kMinWristRadialDist + geom_margin) {
+            if (reason) *reason = "wrist_r_low=" + std::to_string(pr);
+            return false;
+          }
         }
       }
       return true;

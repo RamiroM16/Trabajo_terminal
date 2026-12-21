@@ -21,10 +21,12 @@ constexpr double kMaxTorqueRate = 1000.0;  // 1.0 Nm por ciclo de 1 ms
 constexpr Vec7 kQMechMin = {-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973};
 constexpr Vec7 kQMechMax = {+2.8973, +1.7628, +2.8973, -0.0698, +2.8973, +3.7525, +2.8973};
 
-// Rangos seguros de muestreo (Pipeline v3.0, Tabla 6.1) [rad]
+// Rangos seguros de muestreo (Pipeline v3.0, Tabla 6.1 — endurecidos tras v2 para evitar
+// autocolision interna de Franka: J4 < -2.35 pliega antebrazo sobre brazo superior y
+// J6 < 0.80 pliega brida/link7 hacia link5) [rad].
 // Nota: J4 siempre negativo, J6 siempre positivo.
-constexpr Vec7 kQSafeMin = {-2.00, -1.20, -2.00, -2.70, -2.20, +0.40, -2.20};
-constexpr Vec7 kQSafeMax = {+2.00, +1.20, +2.00, -0.40, +2.20, +3.20, +2.20};
+constexpr Vec7 kQSafeMin = {-2.00, -1.10, -2.00, -2.30, -2.20, +0.85, -2.20};
+constexpr Vec7 kQSafeMax = {+2.00, +1.10, +2.00, -0.40, +2.20, +3.20, +2.20};
 
 // Techos conservadores de velocidad [rad/s] y aceleración [rad/s^2] para recolección física
 constexpr Vec7 kDqSafeMax = {1.10, 0.95, 1.10, 1.10, 1.40, 1.40, 1.60};
@@ -33,10 +35,12 @@ constexpr Vec7 kDdqSafeMax = {3.5, 3.0, 3.5, 3.5, 5.0, 5.0, 5.5};
 // Límites físicos de par articular del Panda [Nm]
 constexpr Vec7 kTauMax = {87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0};
 
-// Umbrales del filtro cinemático anticolisión (Sección 6.1)
-constexpr double kMinFlangeZ = 0.15;     // Altura mínima sobre mesa [m]
-constexpr double kMinRadialDist = 0.20;  // Distancia radial mínima al eje base Z [m]
-constexpr double kMinLinkZ = 0.12;       // Altura mínima para juntas intermedias J4..J7 [m]
+// Umbrales del filtro cinemático anticolisión y antiautocolisión (Sección 6.1)
+constexpr double kMinFlangeZ = 0.18;             // Altura mínima de brida sobre mesa [m]
+constexpr double kMinRadialDist = 0.25;          // Distancia radial mínima de brida al eje base Z [m]
+constexpr double kMinWristRadialDist = 0.20;     // Distancia radial mínima de muñeca (J5..J7) al eje Z [m]
+constexpr double kMinFlangeShoulderDist = 0.32;  // Distancia 3D mínima entre brida y hombro (J2) [m]
+constexpr double kMinLinkZ = 0.14;               // Altura mínima para juntas intermedias J4..J7 [m]
 
 // Frecuencias no múltiplos para Series de Fourier ventaneadas [Hz]
 constexpr std::array<double, 4> kFourierFreqsHz = {0.07, 0.19, 0.31, 0.47};

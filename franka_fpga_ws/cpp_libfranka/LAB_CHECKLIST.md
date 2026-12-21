@@ -67,10 +67,17 @@ Valida el *homing* automático suave y el encadenamiento `Poly7` + `Fourier` en 
 ```
 - **Criterio para avanzar:** cero paros por comunicación o discontinuidad de par; visualmente el brazo mantiene holgura clara respecto a la mesa y la columna base.
 
-### Paso D — Recolección Física Oficial del Dataset v2 (18 min @ 1 kHz, Ley Maestra PD en Espacio de Par)
-Tras la primera captura física (`panda_real_18min.csv`), se actualizó [`panda_types.hpp`](include/panda_types.hpp) a la ley **Feedforward Dinámico + PD directo en espacio de par** (`tau_maestro = M(q)*ddq_d + C(q,dq)*dq + Kp_tau*e + Kd_tau*de`, con `Kp_tau = {180, 180, 150, 150, 60, 50, 25} Nm/rad` y `Kd_tau = {22, 22, 20, 20, 10, 9, 5} Nm·s/rad`). Esto vence la fricción estática real de la muñeca (especialmente J5–J7, donde `libfranka::Model::mass()` entrega $M_{77} \approx 0.0013\text{ kg}\cdot\text{m}^2$ sin armatura artificial) y reduce el error de seguimiento a ~`5–24 mrad` en las 7 articulaciones.
+### Paso D — Recolección Física Oficial del Dataset v2 (18 min @ 1 kHz, Ley Maestra PD en Espacio de Par + Filtro Antiautocolisión)
+Tras la primera captura física (`panda_real_18min.csv`), se actualizó [`panda_types.hpp`](include/panda_types.hpp) a la ley **Feedforward Dinámico + PD directo en espacio de par** (`tau_maestro = M(q)*ddq_d + C(q,dq)*dq + Kp_tau*e + Kd_tau*de`, con `Kp_tau = {180, 180, 150, 150, 60, 50, 25} Nm/rad` y `Kd_tau = {22, 22, 20, 20, 10, 9, 5} Nm·s/rad`), reduciendo el error RMS en las 7 articulaciones a `6.3–25.5 mrad` (incluyendo J7).
 
-**Antes de correr la captura v2**, recuerda recompilar en la PC del lab (`cd cpp_libfranka/build && make -j$(nproc) && ./test_offline_logic`), validar rápidamente con `J7_TEST` (ahora J7 debe girar visiblemente $\pm 10^\circ$) y ejecutar:
+Adicionalmente, tras detectar un paro por reflex de autocolisión al plegarse simultáneamente codo y muñeca (`J4 = -2.53 rad` + `J6 = +0.50 rad`), se endurecieron los márgenes antiautocolisión en [`panda_types.hpp`](include/panda_types.hpp) (`J2 ∈ [-1.10, +1.10]`, `J4 ∈ [-2.30, -0.40]`, `J6 ∈ [+0.85, +3.20]`, `kMinFlangeZ = 0.18 m`, `kMinRadialDist = 0.25 m`, `kMinWristRadialDist = 0.20 m`, `kMinFlangeShoulderDist = 0.32 m`) y en `real_kin_check` de [`panda_controller.cpp`](src/panda_controller.cpp) (distancia 3D `kFlange ↔ kJoint2` y holgura radial a la base de `J5..J7`).
+
+**Antes de correr la captura v2**, actualiza el repositorio (`git pull`), recompila y valida el plan completo sin movimiento:
+```bash
+cd cpp_libfranka/build && make -j$(nproc) && ./test_offline_logic
+./panda_controller 172.16.0.2 CLASSIC_COLLECT --duration 1080 --seed 202 --plan-only
+```
+Con el plan validado (y tras resetear cualquier reflex previo en Franka Desk), lanza la recolección completa:
 ```bash
 ./panda_controller 172.16.0.2 CLASSIC_COLLECT --duration 1080 --excitation 1.0 --seed 202 --out panda_real_18min_v2.csv
 ```

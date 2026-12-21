@@ -121,6 +121,14 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 - **Actualización de la Ley Maestra C++17 para Captura Física v2 (mejor seguimiento y menor RMSE neuronal):**
   - Se actualizó [`cpp_libfranka/include/panda_types.hpp`](cpp_libfranka/include/panda_types.hpp) a **Feedforward Dinámico + PD directo en espacio de par** ($\tau_{\text{maestro}} = M(q)\ddot{q}_d + C(q,\dot{q})\dot{q} + K_{p,\tau} e + K_{d,\tau}\dot{e}$) con `kKpTorque = {180, 180, 150, 150, 60, 50, 25} Nm/rad` y `kKdTorque = {22, 22, 20, 20, 10, 9, 5} Nm·s/rad`.
   - Validación en MuJoCo con fricción Coulomb simulada (`1.2–0.6 Nm`): error global **`10.38 mrad`** (`J5: 10.0 mrad`, `J6: 11.7 mrad`, `J7: 20.1 mrad`, $\max|\dot{\tau}| = 7.8\text{ Nm/s}$). Pruebas unitarias C++ (`test_offline_logic.cpp`, incluyendo prueba explícita de `M_77 = 0.0013`) aprobadas 4/4 con 0 warnings.
+- **Diagnóstico en laboratorio del primer intento de Captura Física v2 y endurecimiento antiautocolisión:**
+  - La prueba corta de 2 min completó sin incidentes; en la toma completa (`seed=202`), el brazo se detuvo en el paso `209,434` (`3.49 min`, `traj_id=9`) por reflex de riesgo de autocolisión.
+  - El análisis del CSV parcial guardado automáticamente (`panda_real_18min_v2.csv`) confirmó **excelente desempeño de la ley PD v2** (cero vibraciones, $\max|\tau_{\text{sent}}| = 6.33\text{ Nm}$, latencia media `15.25 µs` / máx `55.55 µs`, errores RMS: `J1: 6.34`, `J2: 16.84`, `J3: 8.45`, `J4: 17.37`, `J5: 16.34`, `J6: 14.78`, **`J7: 25.51 mrad`** con recorrido real de `203°`, frente a `1,486 mrad` en v1).
+  - **Causa raíz geométrica:** en `step=209,434`, `J4` (`-2.528 rad`) y `J6` (`+0.497 rad`) alcanzaron simultáneamente su mínimo global de toda la corrida mientras seguían cerrándose hacia `kQSafeMin`, plegando antebrazo (`link5`) hacia brazo superior/base y brida (`link7`) hacia el antebrazo (~`18.6 cm`), disparando la protección interna de autocolisión del Panda (fenómeno que en v1 no apareció porque la muñeca casi no se movía).
+  - **Corrección aplicada y verificada ([`panda_types.hpp`](cpp_libfranka/include/panda_types.hpp) y [`panda_controller.cpp`](cpp_libfranka/src/panda_controller.cpp)):**
+    - Límites de muestreo endurecidos: `J2 ∈ [-1.10, +1.10]`, `J4 ∈ [-2.30, -0.40]` y `J6 ∈ [+0.85, +3.20]`.
+    - Nuevos márgenes geométricos en `real_kin_check`: `kMinFlangeZ = 0.18 m`, `kMinRadialDist = 0.25 m`, `kMinLinkZ = 0.14 m`, `kMinWristRadialDist = 0.20 m` (radio mínimo a la base para `J5..J7`) y `kMinFlangeShoulderDist = 0.32 m` (distancia 3D `kFlange ↔ kJoint2`).
+    - Verificado con `test_offline_logic` (4/4 OK), compilación estricta de `panda_controller.cpp` (0 warnings) y simulación completa del plan de 18 min (`21.45 min` totales, mínimos garantizados: `fl_z >= 0.22 m`, `fl_r >= 0.29 m`, `wrist_r >= 0.23 m`, `dist(brida, J2) >= 0.42 m`, `J4 >= -2.30 rad`, `J6 >= +0.86 rad`).
 
 ---
 
