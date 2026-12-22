@@ -17,12 +17,17 @@
 
 namespace panda_ctrl {
 
-// Protocolo binario fijo PC <-> FPGA (Pipeline v3.0, Sección 4.3)
+// Protocolo binario fijo PC <-> FPGA INT8 (Pipeline v3.0, Sección 4.3)
 constexpr uint8_t kFrameHeader0 = 0xAA;
 constexpr uint8_t kFrameHeader1 = 0x55;
 constexpr std::size_t kTxPacketBytes = 38;  // [0xAA][0x55][35 x int8][CRC-8]
 constexpr std::size_t kRxPacketBytes = 17;  // [0xAA][0x55][7 x int16 LE][CRC-8]
 constexpr double kOutputScaleNmPerLsb = 1.0 / 256.0;  // 0 -> 0.0 Nm exacto, 3.91 mNm/LSB
+
+// Protocolo binario paralelo PC <-> Servidor ANN FP32 puro (OE2 TT2: 2.o benchmark)
+constexpr uint8_t kFp32Header1 = 0x56;
+constexpr std::size_t kFp32TxPacketBytes = 143;  // [0xAA][0x56][35 x float32 LE][CRC-8]
+constexpr std::size_t kFp32RxPacketBytes = 31;   // [0xAA][0x56][7 x float32 LE][CRC-8]
 
 // CRC-8 estándar (polinomio 0x07, init 0x00) sobre [data, len)
 inline uint8_t compute_crc8(const uint8_t* data, std::size_t len) noexcept {
@@ -87,6 +92,43 @@ inline bool unpack_fpga_to_pc(
     const uint16_t hi = pkt[2 + 2 * j + 1];
     const int16_t raw_i16 = static_cast<int16_t>(lo | (hi << 8));
     tau_nm_out[j] = static_cast<double>(raw_i16) * kOutputScaleNmPerLsb;
+  }
+  return true;
+}
+
+// Empaqueta trama PC -> Servidor ANN FP32 puro (143 bytes: 35 x float32 + CRC-8)
+inline void pack_pc_to_fp32(
+    const Vec7& q,
+    const Vec7& dq,
+    const Vec7& e,
+    const Vec7& de,
+    const Vec7& ddq_d,
+    std::array<uint8_t, kFp32TxPacketBytes>& pkt) noexcept {
+  pkt[0] = kFrameHeader0;
+  pkt[1] = kFp32Header1;
+  float raw[35];
+  for (std::size_t j = 0; j < 7; ++j) {
+    raw[0 + j] = static_cast<float>(q[j]);
+    raw[7 + j] = static_cast<float>(dq[j]);
+    raw[14 + j] = static_cast<float>(e[j]);
+    raw[21 + j] = static_cast<float>(de[j]);
+    raw[28 + j] = static_cast<float>(ddq_d[j]);
+  }
+  std::memcpy(pkt.data() + 2, raw, sizeof(raw));
+  pkt[142] = compute_crc8(pkt.data(), 142);
+}
+
+// Desempaqueta y valida trama Servidor ANN FP32 -> PC (31 bytes: 7 x float32 + CRC-8)
+inline bool unpack_fp32_to_pc(
+    const std::array<uint8_t, kFp32RxPacketBytes>& pkt,
+    Vec7& tau_nm_out) noexcept {
+  if (pkt[0] != kFrameHeader0 || pkt[1] != kFp32Header1) return false;
+  if (pkt[30] != compute_crc8(pkt.data(), 30)) return false;
+  float out_f[7];
+  std::memcpy(out_f, pkt.data() + 2, sizeof(out_f));
+  for (std::size_t j = 0; j < 7; ++j) {
+    if (!std::isfinite(out_f[j])) return false;
+    tau_nm_out[j] = static_cast<double>(out_f[j]);
   }
   return true;
 }
@@ -156,6 +198,32 @@ class FpgaUdpClient {
     const ssize_t recvd = ::recv(fd_, rx.data(), rx.size(), MSG_DONTWAIT);
     if (recvd != static_cast<ssize_t>(rx.size())) return false;
     return unpack_fpga_to_pc(rx, tau_nm_out);
+  }
+
+  // Envía 143 bytes (35 x float32) y espera 31 bytes (7 x float32) para benchmark ANN FP32 puro
+  bool exchange_fp32(
+      const std::array<uint8_t, kFp32TxPacketBytes>& tx,
+      Vec7& tau_nm_out,
+      int timeout_us = 350) noexcept {
+    if (fd_ < 0) return false;
+    const ssize_t sent = ::sendto(
+        fd_, tx.data(), tx.size(), MSG_DONTWAIT,
+        reinterpret_cast<const sockaddr*>(&peer_addr_), sizeof(peer_addr_));
+    if (sent != static_cast<ssize_t>(tx.size())) return false;
+
+    fd_set readfds;
+    FD_ZERO(&readfds);
+    FD_SET(fd_, &readfds);
+    timeval tv{};
+    tv.tv_sec = timeout_us / 1000000;
+    tv.tv_usec = timeout_us % 1000000;
+    const int ready = ::select(fd_ + 1, &readfds, nullptr, nullptr, &tv);
+    if (ready <= 0 || !FD_ISSET(fd_, &readfds)) return false;
+
+    std::array<uint8_t, kFp32RxPacketBytes> rx{};
+    const ssize_t recvd = ::recv(fd_, rx.data(), rx.size(), MSG_DONTWAIT);
+    if (recvd != static_cast<ssize_t>(rx.size())) return false;
+    return unpack_fp32_to_pc(rx, tau_nm_out);
   }
 
  private:

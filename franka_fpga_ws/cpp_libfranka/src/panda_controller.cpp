@@ -47,6 +47,8 @@ enum class RunMode {
   kClassicCollect,
   kShadow,
   kFpgaControl,
+  kFp32Shadow,
+  kFp32Control,
 };
 
 bool parse_mode(const std::string& s, RunMode& out) {
@@ -54,7 +56,16 @@ bool parse_mode(const std::string& s, RunMode& out) {
   if (s == "CLASSIC_COLLECT") { out = RunMode::kClassicCollect; return true; }
   if (s == "SHADOW") { out = RunMode::kShadow; return true; }
   if (s == "FPGA_CONTROL") { out = RunMode::kFpgaControl; return true; }
+  if (s == "FP32_SHADOW") { out = RunMode::kFp32Shadow; return true; }
+  if (s == "FP32_CONTROL") { out = RunMode::kFp32Control; return true; }
   return false;
+}
+
+// Lectura opcional de energía CPU Intel RAPL (microjoules) FUERA del bucle de 1 kHz
+bool read_rapl_pkg_uj(uint64_t& energy_uj_out) {
+  std::ifstream ifs("/sys/class/powercap/intel-rapl:0/energy_uj");
+  if (!ifs.is_open()) return false;
+  return static_cast<bool>(ifs >> energy_uj_out);
 }
 
 // Carga opcional de escaladores offline (mu, k) desde archivo de texto de 70 floats (35 mu + 35 k)
@@ -76,8 +87,10 @@ void print_usage(const char* prog) {
       << "  MODOS:\n"
       << "    J7_TEST          Prueba segura del Dia 1 (solo muneca J7 +-10 deg)\n"
       << "    CLASSIC_COLLECT  Fase 1: recoleccion continua 60% septico + 40% Fourier\n"
-      << "    SHADOW           Fase 3: robot en C++ + FPGA DE25-Nano en modo sombra UDP\n"
-      << "    FPGA_CONTROL     Fase 4: control autonomo por FPGA con crossfade + watchdog\n"
+      << "    SHADOW           Fase 3: robot en C++ + QNN INT8 (FPGA o emulador) en sombra UDP\n"
+      << "    FPGA_CONTROL     Fase 4: control autonomo QNN INT8 (38B/17B) con crossfade + watchdog\n"
+      << "    FP32_SHADOW      OE2 pre-vuelo: robot en C++ + ANN FP32 pura (143B/31B) en sombra UDP\n"
+      << "    FP32_CONTROL     OE2 benchmark: control autonomo ANN FP32 pura con crossfade + watchdog\n"
       << "  OPCIONES:\n"
       << "    --duration <seg>       Duracion activa objetivo (default: 1080 s = 18 min)\n"
       << "    --seed <int>           Semilla aleatoria (default: 101)\n"
@@ -110,6 +123,7 @@ int main(int argc, char** argv) {
   panda_ctrl::CampaignConfig cfg{};
   std::string out_csv = "panda_log_" + mode_str + ".csv";
   std::string fpga_ip = "192.168.10.2";
+  bool fpga_ip_explicit = false;
   uint16_t fpga_port = 5005;
   std::string scaler_path;
   bool plan_only = false;
@@ -129,6 +143,7 @@ int main(int argc, char** argv) {
       plan_only = true;
     } else if (arg == "--fpga-ip" && i + 1 < argc) {
       fpga_ip = argv[++i];
+      fpga_ip_explicit = true;
     } else if (arg == "--fpga-port" && i + 1 < argc) {
       fpga_port = static_cast<uint16_t>(std::stoul(argv[++i]));
     } else if (arg == "--scaler" && i + 1 < argc) {
@@ -142,22 +157,32 @@ int main(int argc, char** argv) {
     }
   }
 
-  // En SHADOW y FPGA_CONTROL desactivamos perturbaciones externas por defecto
-  if (mode == RunMode::kShadow || mode == RunMode::kFpgaControl) {
+  const bool is_int8_udp = (mode == RunMode::kShadow || mode == RunMode::kFpgaControl);
+  const bool is_fp32_udp = (mode == RunMode::kFp32Shadow || mode == RunMode::kFp32Control);
+  const bool is_nn_control = (mode == RunMode::kFpgaControl || mode == RunMode::kFp32Control);
+
+  if (is_fp32_udp && !fpga_ip_explicit) {
+    fpga_ip = "127.0.0.1";
+  }
+
+  // En modos SHADOW / CONTROL neuronales desactivamos perturbaciones externas por defecto
+  if (is_int8_udp || is_fp32_udp) {
     cfg.excitation_scale = 0.0;
   }
 
   std::signal(SIGINT, signal_handler);
   std::signal(SIGTERM, signal_handler);
 
-  // Configurar cliente UDP y escalador offline si el modo usa la FPGA
+  // Configurar cliente UDP y escalador offline (solo INT8 requiere --scaler en el cliente)
   panda_ctrl::FpgaUdpClient fpga_udp;
   panda_ctrl::OfflineInputScaler input_scaler{};
-  if (mode == RunMode::kShadow || mode == RunMode::kFpgaControl) {
+  if (is_int8_udp) {
     if (scaler_path.empty() || !load_input_scaler_txt(scaler_path, input_scaler)) {
       std::cerr << "Error: " << mode_str << " requiere --scaler <archivo.txt> valido.\n";
       return 1;
     }
+  }
+  if (is_int8_udp || is_fp32_udp) {
     if (!plan_only && !fpga_udp.open(fpga_ip, fpga_port)) {
       std::cerr << "Error: no se pudo abrir socket UDP hacia " << fpga_ip << ":" << fpga_port << "\n";
       return 1;
@@ -290,6 +315,7 @@ int main(int argc, char** argv) {
     panda_ctrl::Vec7 last_valid_fpga_tau{};
     std::array<int8_t, 35> q_in_buf{};
     std::array<uint8_t, panda_ctrl::kTxPacketBytes> tx_pkt{};
+    std::array<uint8_t, panda_ctrl::kFp32TxPacketBytes> tx_fp32_pkt{};
 
     // Contadores de resumen
     uint64_t bad_packet_total = 0;
@@ -325,11 +351,17 @@ int main(int argc, char** argv) {
       panda_ctrl::Vec7 tau_fpga{};
       uint8_t crc_ok = 1;
 
-      // 2. Intercambio síncrono UDP con FPGA en modos SHADOW y FPGA_CONTROL
-      if (mode == RunMode::kShadow || mode == RunMode::kFpgaControl) {
-        input_scaler.quantize_to_int8(state.q, state.dq, e, de, pt.ddq_d, q_in_buf);
-        panda_ctrl::pack_pc_to_fpga(q_in_buf, tx_pkt);
-        const bool ok = fpga_udp.exchange(tx_pkt, tau_fpga, 350);
+      // 2. Intercambio síncrono UDP en modos INT8 (38B/17B) o FP32 puro (143B/31B)
+      if (is_int8_udp || is_fp32_udp) {
+        bool ok = false;
+        if (is_int8_udp) {
+          input_scaler.quantize_to_int8(state.q, state.dq, e, de, pt.ddq_d, q_in_buf);
+          panda_ctrl::pack_pc_to_fpga(q_in_buf, tx_pkt);
+          ok = fpga_udp.exchange(tx_pkt, tau_fpga, 350);
+        } else {
+          panda_ctrl::pack_pc_to_fp32(state.q, state.dq, e, de, pt.ddq_d, tx_fp32_pkt);
+          ok = fpga_udp.exchange_fp32(tx_fp32_pkt, tau_fpga, 350);
+        }
         if (ok) {
           last_valid_fpga_tau = tau_fpga;
           consecutive_bad_packets = 0;
@@ -349,7 +381,7 @@ int main(int argc, char** argv) {
         for (std::size_t j = 0; j < 7; ++j) {
           tau_desired[j] = tau_cpp[j] + pt.pert_tau[j];
         }
-      } else if (mode == RunMode::kFpgaControl) {
+      } else if (is_nn_control) {
         // Durante homing inicial mantenemos control analítico C++; el crossfade arranca tras homing
         const bool in_homing = (pt.traj_type == panda_ctrl::TrajType::kHoming);
         if (!in_homing && !watchdog_tripped) {
@@ -422,6 +454,10 @@ int main(int argc, char** argv) {
       return output;
     };
 
+    uint64_t rapl_uj_start = 0, rapl_uj_end = 0;
+    const bool has_rapl_start = read_rapl_pkg_uj(rapl_uj_start);
+    const auto wall_start = std::chrono::steady_clock::now();
+
     try {
       robot.control(torque_callback);
     } catch (const franka::ControlException& ex) {
@@ -429,6 +465,10 @@ int main(int argc, char** argv) {
                 << ": " << ex.what() << "\n"
                 << "Guardando igualmente los " << logged_steps << " pasos grabados antes de salir...\n";
     }
+
+    const auto wall_end = std::chrono::steady_clock::now();
+    const double wall_sec = std::chrono::duration<double>(wall_end - wall_start).count();
+    const bool has_rapl = has_rapl_start && read_rapl_pkg_uj(rapl_uj_end) && (rapl_uj_end >= rapl_uj_start);
 
     const double avg_lat = (logged_steps > 0) ? (sum_latency_us / static_cast<double>(logged_steps)) : 0.0;
     std::cout << "\n=== RESUMEN DE SESION FISICA (" << mode_str << ") ===\n"
@@ -438,6 +478,11 @@ int main(int argc, char** argv) {
               << "  Min command_success_rate     : " << min_success_rate << "\n"
               << "  Paquetes UDP fallidos/CRC    : " << bad_packet_total << "\n"
               << "  Watchdog disparado           : " << (watchdog_tripped ? "SI" : "NO") << "\n";
+    if (has_rapl && wall_sec > 0.1) {
+      const double pkg_j = static_cast<double>(rapl_uj_end - rapl_uj_start) * 1e-6;
+      std::cout << "  Energia CPU Intel RAPL (pkg) : " << pkg_j << " J ("
+                << (pkg_j / wall_sec) << " W promedio en " << wall_sec << " s)\n";
+    }
 
     if (logged_steps > 0) {
       std::cout << "Escribiendo CSV en " << out_csv << "...\n";

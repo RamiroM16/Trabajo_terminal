@@ -22,6 +22,16 @@ target_include_directories(test_offline_logic PRIVATE include)
 target_link_libraries(test_offline_logic PRIVATE Threads::Threads)
 target_compile_options(test_offline_logic PRIVATE -O3 -Wall -Wextra -Wpedantic)
 
+# 1b. Servidor UDP neuronal C++17 (modos --mode int8 bit-exact 0 LSB y --mode fp32 puro)
+add_executable(nn_udp_server src/nn_udp_server.cpp)
+target_include_directories(nn_udp_server PRIVATE include)
+target_compile_options(nn_udp_server PRIVATE -O3 -Wall -Wextra -Wpedantic)
+
+# 1c. Micro-benchmark energetico y de latencia (Tradicional vs ANN FP32 vs QNN INT8 + Intel RAPL)
+add_executable(energy_microbench src/energy_microbench.cpp)
+target_include_directories(energy_microbench PRIVATE include)
+target_compile_options(energy_microbench PRIVATE -O3 -Wall -Wextra -Wpedantic)
+
 # 2. Controlador fisico para la PC del laboratorio con libfranka 0.9.0-1
 # Busca automaticamente tanto en rutas estandar del sistema como en instalaciones ROS apt (/opt/ros/*)
 find_package(Franka QUIET

@@ -156,6 +156,20 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 6c — Infraestructura Experimental de 4 Escenarios (OE1–OE5), Servidor Dual FP32/INT8 (`0 LSB`), Evaluador Cartesiano y RAPL
+
+- **Exportación FP32 pura ([`fpga/export_fp32_to_cpp.py`](fpga/export_fp32_to_cpp.py)):** generados `fp32_model.bin` + 1,000 vectores dorados en [`fpga/generated_real_v2/{A1,A2,A3,A4,A9,A10}/`](fpga/generated_real_v2/) para el 2.° *benchmark* de OE2 (`A4`: `43.33 KB` FP32 vs. `11.54 KB` INT8, `-73.4 %` en almacenamiento).
+- **Extensión de protocolo y controlador físico ([`protocol_fpga.hpp`](cpp_libfranka/include/protocol_fpga.hpp), [`panda_controller.cpp`](cpp_libfranka/src/panda_controller.cpp)):**
+  - Añadido protocolo paralelo `0xAA 0x56` (`143 B` ida / `31 B` vuelta + CRC-8) para modos `FP32_SHADOW` y `FP32_CONTROL` con la misma capa de seguridad (*homing*, *crossfade* 3 s, *Watchdog*, `limitRate`) y lectura opcional de Intel RAPL (`energy_uj`) fuera del lazo de 1 kHz.
+  - Verificado sintácticamente contra `libfranka 0.9.0` (`-Wall -Wextra -Wpedantic`, 0 warnings) y 4/4 pruebas unitarias en [`test_offline_logic.cpp`](cpp_libfranka/tests/test_offline_logic.cpp).
+- **Motor dual y micro-benchmark C++17 ([`nn_inference_engine.hpp`](cpp_libfranka/include/nn_inference_engine.hpp), [`nn_udp_server.cpp`](cpp_libfranka/src/nn_udp_server.cpp), [`energy_microbench.cpp`](cpp_libfranka/src/energy_microbench.cpp)):**
+  - Auto-verificación en las 6 arquitecturas reales v2 (`A1, A2, A3, A4, A9, A10`): **100 % `PASS_0_LSB` en INT8** (`42,000` salidas, `0 LSB`) y **`< 3.2e-6 Nm` en FP32** contra PyTorch.
+  - Desempeño medido en CPU para `A4`: `ANN FP32 = 8.43 µs/inf`, `QNN INT8 (0 LSB) = 2.24 µs/inf` (`3.76×` aceleración), loopback UDP verificado (`58.8 µs` INT8 / `135.3 µs` FP32 desde cliente Python).
+- **Evaluador físico articular + efector final 3D ([`ml_qat/evaluate_lab_benchmarks.py`](ml_qat/evaluate_lab_benchmarks.py)):** calcula RMSE articular (`mrad`), **RMSE cartesiano 3D de la brida (`mm`)** vía FK exacta del Panda, latencia (`media/P99/máx`), CRC y Watchdog. Probado sobre v1 vs. v2 reales: el error del efector final bajó de `87.62 mm` (v1) a **`8.03 mm` (v2, incluso con perturbaciones al 50 %)**.
+- **Figura 8 generada y verificada ([`docs_figures/arquitectura_4_escenarios_benchmark_tt2.png`](docs_figures/arquitectura_4_escenarios_benchmark_tt2.png)):** diagrama completo de los 4 escenarios experimentales y flujo de datos/energía mapeado a OE1–OE5.
+
+---
+
 ## Próximas Etapas Pendientes
 - [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v2 (`A1, A2, A3, A4` y contraste `A9/A10`, usando [`fpga/generated_real_v2/`](fpga/generated_real_v2/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.

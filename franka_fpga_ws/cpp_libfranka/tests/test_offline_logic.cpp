@@ -176,7 +176,25 @@ static void test_protocol_crc_and_udp_loopback() {
 
   CHECK(ok);
   CHECK(tau_udp[0] == 0.0 && std::abs(tau_udp[1] - 1.0) < 1e-12);
-  std::cout << "[OK] test_protocol_crc_and_udp_loopback (38B/17B + CRC-8 + UDP)\n";
+
+  // Prueba de protocolo FP32 puro (143 B -> 31 B + CRC-8, OE2)
+  std::array<uint8_t, kFp32TxPacketBytes> tx_fp32{};
+  const Vec7 q_t = {0.1, -0.2, 0.3, -1.5, 0.4, 1.8, -0.5};
+  pack_pc_to_fp32(q_t, z, z, z, z, tx_fp32);
+  CHECK(tx_fp32[0] == 0xAA && tx_fp32[1] == 0x56);
+  CHECK(tx_fp32[142] == compute_crc8(tx_fp32.data(), 142));
+  std::array<uint8_t, kFp32RxPacketBytes> rx_fp32{};
+  rx_fp32[0] = 0xAA;
+  rx_fp32[1] = 0x56;
+  const float f_vals[7] = {1.25f, -2.5f, 0.75f, 0.0f, -0.125f, 0.5f, 0.0625f};
+  std::memcpy(rx_fp32.data() + 2, f_vals, sizeof(f_vals));
+  rx_fp32[30] = compute_crc8(rx_fp32.data(), 30);
+  Vec7 tau_fp32{};
+  CHECK(unpack_fp32_to_pc(rx_fp32, tau_fp32));
+  CHECK(std::abs(tau_fp32[0] - 1.25) < 1e-6 && std::abs(tau_fp32[1] + 2.5) < 1e-6);
+  rx_fp32[10] ^= 0x01;
+  CHECK(!unpack_fp32_to_pc(rx_fp32, tau_fp32));
+  std::cout << "[OK] test_protocol_crc_and_udp_loopback (38B/17B INT8 + 143B/31B FP32 + CRC-8 + UDP)\n";
 }
 
 static void test_csv_logger() {

@@ -95,3 +95,58 @@ franka_fpga_ws/.venv/bin/python franka_fpga_ws/ml_qat/csv_to_dataset_npz.py \
     --out franka_fpga_ws/data/panda_real_18min_v2.npz
 ```
 A partir de ahí entrenaremos directamente las 10 arquitecturas QAT (`A1–A10`) sobre tus **datos físicos reales** y pasaremos el Top 4–5 directo a **SystemVerilog en la Terasic DE25-Nano**.
+
+---
+
+## 5. Sesión de Benchmarks Físicos Estandarizados (`--seed 999`, 2 min) — Cierre de OE1, OE2 y Prueba Física QNN INT8 (`0 LSB`)
+
+Con el repositorio actualizado (`git pull`) y recompilado (`cd cpp_libfranka/build && cmake .. && make -j$(nproc)`), se generan **cuatro ejecutables**:
+- `./panda_controller` (ahora incluye `FP32_SHADOW` y `FP32_CONTROL` además de `CLASSIC_COLLECT`, `SHADOW` y `FPGA_CONTROL`, más lectura automática de Intel RAPL si se corre con `sudo` o permisos en `/sys/class/powercap/intel-rapl:0/energy_uj`).
+- `./nn_udp_server` (servidor UDP dual `--mode fp32` y `--mode int8` verificado `0 LSB` directo desde `.mem`).
+- `./energy_microbench` (micro-benchmark aislado de $500{,}000$–$1{,}000{,}000$ inferencias con calibración de $P_{\text{idle}}$ en Intel RAPL).
+- `./test_offline_logic` (pruebas unitarias).
+
+### Paso 5.1 — Escenario 1 (OE1): Benchmark Control Tradicional (2 min sin perturbación)
+```bash
+./panda_controller 172.16.0.2 CLASSIC_COLLECT --duration 120 --excitation 0.0 --seed 999 --out bench_classic_s999.csv
+```
+
+### Paso 5.2 — Escenario 2 (OE2): ANN FP32 Pura en el Robot Real (ejemplo con `A4`)
+En **Terminal 1** (servidor ANN FP32 puro en `127.0.0.1:5005`, auto-verificado al arrancar):
+```bash
+./nn_udp_server --mode fp32 --arch-dir ../../fpga/generated_real_v2/A4 --port 5005
+```
+En **Terminal 2**, primero 1 corrida rápida en modo sombra (`FP32_SHADOW`, 30 s) y luego control autónomo (`FP32_CONTROL`, 2 min con *crossfade* 3 s + *Watchdog*):
+```bash
+./panda_controller 172.16.0.2 FP32_SHADOW  --duration 30  --seed 999 --fpga-ip 127.0.0.1 --out shadow_fp32_A4.csv
+./panda_controller 172.16.0.2 FP32_CONTROL --duration 120 --seed 999 --fpga-ip 127.0.0.1 --out bench_fp32_A4_s999.csv
+```
+
+### Paso 5.3 — Escenario 3 (OE3-Pre / Contraste CPU): QNN INT8 Bit-Exact `0 LSB` en el Robot Real
+En **Terminal 1** (lee los mismos `.mem` que la FPGA y verifica `PASS_0_LSB` al arrancar):
+```bash
+./nn_udp_server --mode int8 --arch-dir ../../fpga/generated_real_v2/A4 --port 5005
+```
+En **Terminal 2**, primero `SHADOW` (30 s) y luego `FPGA_CONTROL` (2 min sobre la misma `--seed 999`):
+```bash
+./panda_controller 172.16.0.2 SHADOW       --duration 30  --seed 999 --fpga-ip 127.0.0.1 --scaler ../../fpga/generated_real_v2/A4/input_scaler.txt --out shadow_int8_A4.csv
+./panda_controller 172.16.0.2 FPGA_CONTROL --duration 120 --seed 999 --fpga-ip 127.0.0.1 --scaler ../../fpga/generated_real_v2/A4/input_scaler.txt --out bench_int8_cpu_A4_s999.csv
+```
+*(Puedes repetir los Pasos 5.2 y 5.3 cambiando `A4` por `A2`, `A3` o `A1` en menos de 5 min cada una.)*
+
+### Paso 5.4 — Micro-Benchmark Energético y de Latencia CPU (Intel RAPL, 100 % 1 núcleo -> CSV automático)
+```bash
+for a in A1 A2 A3 A4 A9 A10; do
+  sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v2/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench.csv
+done
+```
+
+### Paso 5.5 — Evaluación Automática (RMSE Articular + Efector Final 3D en mm + Gráficas)
+De vuelta en tu PC principal:
+```bash
+MPLCONFIGDIR=/tmp/mpl franka_fpga_ws/.venv/bin/python franka_fpga_ws/ml_qat/evaluate_lab_benchmarks.py \
+    --runs "Tradicional (OE1)=bench_classic_s999.csv" \
+           "ANN FP32 CPU (OE2)=bench_fp32_A4_s999.csv" \
+           "QNN INT8 CPU (0 LSB)=bench_int8_cpu_A4_s999.csv" \
+    --out-dir franka_fpga_ws/ml_qat/lab_benchmarks
+```
