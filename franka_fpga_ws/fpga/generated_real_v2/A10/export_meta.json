@@ -1,0 +1,80 @@
+{
+  "arch_id": "A10",
+  "parallel_p": 16,
+  "num_layers": 4,
+  "n_test_vectors": 1000,
+  "memory_bytes": {
+    "weights_int8_bytes": 108160,
+    "biases_int32_bytes": 2588,
+    "scale_meta_bytes": 32,
+    "total_bram_bytes": 110780
+  },
+  "layers": [
+    {
+      "idx": 1,
+      "name": "fc1_relu",
+      "in_dim": 35,
+      "out_dim": 256,
+      "n_chunks": 3,
+      "w_depth": 768,
+      "M0": 31156,
+      "shift_n": 22,
+      "is_output": false,
+      "has_skip": false,
+      "M0_skip": 0,
+      "shift_skip": 1,
+      "w_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc1_w.mem",
+      "b_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc1_b.mem"
+    },
+    {
+      "idx": 2,
+      "name": "fc2_relu",
+      "in_dim": 256,
+      "out_dim": 256,
+      "n_chunks": 16,
+      "w_depth": 4096,
+      "M0": 20292,
+      "shift_n": 23,
+      "is_output": false,
+      "has_skip": false,
+      "M0_skip": 0,
+      "shift_skip": 1,
+      "w_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc2_w.mem",
+      "b_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc2_b.mem"
+    },
+    {
+      "idx": 3,
+      "name": "fc3_relu",
+      "in_dim": 256,
+      "out_dim": 128,
+      "n_chunks": 16,
+      "w_depth": 2048,
+      "M0": 28637,
+      "shift_n": 24,
+      "is_output": false,
+      "has_skip": false,
+      "M0_skip": 0,
+      "shift_skip": 1,
+      "w_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc3_w.mem",
+      "b_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc3_b.mem"
+    },
+    {
+      "idx": 4,
+      "name": "fc4_out",
+      "in_dim": 128,
+      "out_dim": 7,
+      "n_chunks": 8,
+      "w_depth": 56,
+      "M0": 30810,
+      "shift_n": 21,
+      "is_output": true,
+      "has_skip": false,
+      "M0_skip": 0,
+      "shift_skip": 1,
+      "w_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc4_w.mem",
+      "b_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/fc4_b.mem"
+    }
+  ],
+  "test_in_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/test_vectors_in.mem",
+  "test_gold_file": "/home/ramiro/.gemini/antigravity/worktrees/Trabajo_terminal/analyze_current_project/franka_fpga_ws/fpga/generated_real_v2/A10/test_vectors_gold.mem"
+}

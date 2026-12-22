@@ -132,7 +132,30 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 6b — Captura Física Real v2 Completa Sin Paros (`panda_real_18min_v2`), QAT Real v2 y Verificación RTL `0 LSB`
+
+- **Captura física oficial v2 completada al 100 % sin ningún paro ni reflex de autocolisión (`seed=202`, `libfranka 0.9.0-1`, 1 kHz):**
+  - Artefactos: [`data/panda_real_18min_v2.csv`](data/panda_real_18min_v2.csv) (`858 MB`, `1,289,022` pasos continuos = `21.48 min` totales) y [`data/panda_real_18min_v2.npz`](data/panda_real_18min_v2.npz) (`1,121,335` muestras activas = `18.69 min` en 59 trayectorias: `772,967` Train / `164,857` Val / `183,511` Test, 0 NaN/Inf).
+  - **Desempeño físico comprobado (v1 $\to$ v2):**
+    - Latencia callback C++ real: **`15.11 µs` media** (`84.70 µs` máxima).
+    - Error máximo global en 1.12M muestras: `3,296.22 mrad` $\to$ **`44.62 mrad`** (**74× menor**).
+    - Errores RMS reales por articulación: `J1: 6.74`, `J2: 6.45`, `J3: 5.54`, `J4: 8.48`, `J5: 14.15`, `J6: 10.33`, **`J7: 23.47 mrad`** (con recorrido real completo de **`4.12 rad` = `236°`** en J7, frente a `0.34°` en v1).
+    - `InputQuantizer (P99.9)`: `q` `49.98 dB`, `e` `44.63 dB` (`r ∈ [0.015, 0.039] rad`), `de` `31.21 dB`, `ddq_d` `30.11 dB`.
+- **Entrenamiento QAT Integer-Only sobre datos físicos reales v2 ([`ml_qat/results_real_v2/`](ml_qat/results_real_v2/)):**
+  - **Estudio de Suficiencia real v2 (`A5`):** `2.42 min: 0.282 Nm` $\to$ `6.93 min: 0.217 Nm` $\to$ `9.86 min: 0.213 Nm` $\to$ `12.88 min: 0.210 Nm` (meseta clara a partir de `~10 min` de Train).
+  - **Embudo Pareto real v2 (`A1–A10`, 60 ép FP32 + 40 ép QAT en RTX 4070 Ti):** caída de **3× en RMSE real** frente a v1 (`0.573` $\to$ **`0.1888 Nm`**). La frontera de Pareto quedó dominada al 100 % por arquitecturas compactas FPGA (**`['A1', 'A2', 'A3', 'A4']`**):
+    - **`A1`** (`32→32`, `2.61 KB`): `INT8 = 0.2211 Nm` (`gap = 2.24×`, `par = 0.00084 Nm`).
+    - **`A2`** (`64→32`, `4.83 KB`): `FP32 = 0.1992` $\to$ **`INT8 = 0.1987 Nm`** (`gap = 2.67×`, J5–J7: `0.041 / 0.044 / 0.018 Nm`).
+    - **`A3`** (`128`, `5.79 KB`, 2 capas): `FP32 = 0.1927` $\to$ **`INT8 = 0.1958 Nm`** (`gap = 3.09×`, `par = 0.00056 Nm`).
+    - **`A4`** (`256`, `11.54 KB`, 2 capas — **#1 global INT8**): `FP32 = 0.1880` $\to$ **`INT8 = 0.1888 Nm`** (`par = 0.00034 Nm`), superando a **`A10`** (`108.18 KB`, `0.1895 Nm`, `gap = 10.37×`) con **9.4× menos BRAM**.
+  - **Gráficas reales v2:** [`ml_qat/results_real_v2/data_sufficiency_curve.png`](ml_qat/results_real_v2/data_sufficiency_curve.png) y [`ml_qat/results_real_v2/pareto_10_architectures.png`](ml_qat/results_real_v2/pareto_10_architectures.png).
+- **Verificación RTL *Bit-Exact* `0 LSB` sobre pesos físicos reales v2 ([`fpga/generated_real_v2/`](fpga/generated_real_v2/)):**
+  - Verificadas en Verilator 5.055 las 6 arquitecturas (`A1, A2, A3, A4, A9, A10`) $\times$ 1,000 vectores reales de Test v2 = **42,000 salidas `int16` con `MaxErr = 0 LSB` exacto**:
+    - `A1`: `320 cyc` (`3.20 µs` @ 100 MHz), `A2`: `544 cyc` (`5.44 µs`), `A3`: `713 cyc` (`7.13 µs`), **`A4`: `1,409 cyc` (`14.09 µs`)**, `A9`: `1,994 cyc` (`19.94 µs`), `A10`: `8,267 cyc` (`82.67 µs`).
+  - Reporte: [`fpga/generated_real_v2/rtl_verification_report.csv`](fpga/generated_real_v2/rtl_verification_report.csv).
+
+---
+
 ## Próximas Etapas Pendientes
-- [ ] **Etapa 6b (Laboratorio — Captura Física v2):** Recompilar `cpp_libfranka/` en la PC del lab, ejecutar `J7_TEST` + captura `panda_real_18min_v2.csv` con la ley PD directa en espacio de par y re-entrenar `A1–A10` + re-exportar `.mem` para máxima precisión en las 7 articulaciones.
-- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro (reportes reales ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer), carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
+- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v2 (`A1, A2, A3, A4` y contraste `A9/A10`, usando [`fpga/generated_real_v2/`](fpga/generated_real_v2/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.

@@ -88,10 +88,10 @@ Con el plan validado (y tras resetear cualquier reflex previo en Franka Desk), l
 
 ## 4. De vuelta en tu PC con RTX 4070 Ti
 
-Copia `panda_real_18min.csv` a `franka_fpga_ws/data/` y conviértelo al formato `.npz` limpio (sin `homing`/`transition`, partición 70/15/15 por `trajectory_id` completo):
+Copia `panda_real_18min_v2.csv` a `franka_fpga_ws/data/` y conviértelo al formato `.npz` limpio (sin `homing`/`transition`, partición 70/15/15 por `trajectory_id` completo):
 ```bash
 franka_fpga_ws/.venv/bin/python franka_fpga_ws/ml_qat/csv_to_dataset_npz.py \
-    --csv franka_fpga_ws/data/panda_real_18min.csv \
-    --out franka_fpga_ws/data/panda_real_18min.npz
+    --csv franka_fpga_ws/data/panda_real_18min_v2.csv \
+    --out franka_fpga_ws/data/panda_real_18min_v2.npz
 ```
 A partir de ahí entrenaremos directamente las 10 arquitecturas QAT (`A1–A10`) sobre tus **datos físicos reales** y pasaremos el Top 4–5 directo a **SystemVerilog en la Terasic DE25-Nano**.
