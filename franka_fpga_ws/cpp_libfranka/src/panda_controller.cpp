@@ -32,6 +32,7 @@
 #include "csv_logger.hpp"
 #include "panda_types.hpp"
 #include "protocol_fpga.hpp"
+#include "sys_metrics.hpp"
 #include "trajectory_planner.hpp"
 
 namespace {
@@ -59,13 +60,6 @@ bool parse_mode(const std::string& s, RunMode& out) {
   if (s == "FP32_SHADOW") { out = RunMode::kFp32Shadow; return true; }
   if (s == "FP32_CONTROL") { out = RunMode::kFp32Control; return true; }
   return false;
-}
-
-// Lectura opcional de energía CPU Intel RAPL (microjoules) FUERA del bucle de 1 kHz
-bool read_rapl_pkg_uj(uint64_t& energy_uj_out) {
-  std::ifstream ifs("/sys/class/powercap/intel-rapl:0/energy_uj");
-  if (!ifs.is_open()) return false;
-  return static_cast<bool>(ifs >> energy_uj_out);
 }
 
 // Carga opcional de escaladores offline (mu, k) desde archivo de texto de 70 floats (35 mu + 35 k)
@@ -454,8 +448,7 @@ int main(int argc, char** argv) {
       return output;
     };
 
-    uint64_t rapl_uj_start = 0, rapl_uj_end = 0;
-    const bool has_rapl_start = read_rapl_pkg_uj(rapl_uj_start);
+    const auto res_start = panda_metrics::take_resource_snapshot();
     const auto wall_start = std::chrono::steady_clock::now();
 
     try {
@@ -467,21 +460,66 @@ int main(int argc, char** argv) {
     }
 
     const auto wall_end = std::chrono::steady_clock::now();
+    const auto res_end = panda_metrics::take_resource_snapshot();
     const double wall_sec = std::chrono::duration<double>(wall_end - wall_start).count();
-    const bool has_rapl = has_rapl_start && read_rapl_pkg_uj(rapl_uj_end) && (rapl_uj_end >= rapl_uj_start);
+    const double cpu_sec = std::max(0.0, res_end.cpu_sec - res_start.cpu_sec);
+    const double cpu_pct = (wall_sec > 1e-6) ? (100.0 * cpu_sec / wall_sec) : 0.0;
+    const bool has_rapl = res_start.has_rapl && res_end.has_rapl && (res_end.rapl_pkg_uj >= res_start.rapl_pkg_uj);
+    const double pkg_j = has_rapl ? (static_cast<double>(res_end.rapl_pkg_uj - res_start.rapl_pkg_uj) * 1e-6) : 0.0;
+    const double pkg_w = (has_rapl && wall_sec > 0.1) ? (pkg_j / wall_sec) : 0.0;
+
+    // FLOPs por ciclo del lado cliente ./panda_controller (excl. librerias internas de libfranka)
+    const uint64_t client_ctrl_flops_per_cycle =
+        is_int8_udp ? panda_metrics::kInt8BoundaryFlopsPerCycle
+                    : (is_fp32_udp ? 0ULL : panda_metrics::kClassicAlgFlopsPerCycle);
 
     const double avg_lat = (logged_steps > 0) ? (sum_latency_us / static_cast<double>(logged_steps)) : 0.0;
     std::cout << "\n=== RESUMEN DE SESION FISICA (" << mode_str << ") ===\n"
               << "  Pasos grabados (1 kHz)       : " << logged_steps << " ("
               << (static_cast<double>(logged_steps) / 1000.0) << " s)\n"
               << "  Latencia callback media/max  : " << avg_lat << " / " << max_latency_us << " us\n"
+              << "  Uso de CPU proceso (%CPU)    : " << cpu_pct << " % (cpu=" << cpu_sec
+              << " s / wall=" << wall_sec << " s)\n"
+              << "  Memoria RAM (MaxRSS / VmRSS) : " << res_end.max_rss_kb << " / " << res_end.vm_rss_kb << " KB\n"
+              << "  Hilos activos (Threads)      : " << res_end.threads << "\n"
+              << "  FLOPs cliente/ciclo (alg.)   : " << client_ctrl_flops_per_cycle
+              << (is_int8_udp ? " (solo frontera cuantizacion; 0 FLOPs en FPGA/INT8)" : "") << "\n"
               << "  Min command_success_rate     : " << min_success_rate << "\n"
               << "  Paquetes UDP fallidos/CRC    : " << bad_packet_total << "\n"
               << "  Watchdog disparado           : " << (watchdog_tripped ? "SI" : "NO") << "\n";
     if (has_rapl && wall_sec > 0.1) {
-      const double pkg_j = static_cast<double>(rapl_uj_end - rapl_uj_start) * 1e-6;
       std::cout << "  Energia CPU Intel RAPL (pkg) : " << pkg_j << " J ("
-                << (pkg_j / wall_sec) << " W promedio en " << wall_sec << " s)\n";
+                << pkg_w << " W promedio en " << wall_sec << " s)\n";
+    }
+
+    // Guardar métricas de sistema/recursos junto al CSV (<out_csv>.stats.json)
+    {
+      const std::string stats_path = out_csv + ".stats.json";
+      std::ofstream sfs(stats_path);
+      if (sfs.is_open()) {
+        sfs << "{\n"
+            << "  \"mode\": \"" << mode_str << "\",\n"
+            << "  \"csv_file\": \"" << out_csv << "\",\n"
+            << "  \"logged_steps\": " << logged_steps << ",\n"
+            << "  \"wall_sec\": " << wall_sec << ",\n"
+            << "  \"cpu_sec\": " << cpu_sec << ",\n"
+            << "  \"cpu_usage_pct\": " << cpu_pct << ",\n"
+            << "  \"max_rss_kb\": " << res_end.max_rss_kb << ",\n"
+            << "  \"vm_rss_kb\": " << res_end.vm_rss_kb << ",\n"
+            << "  \"vm_peak_kb\": " << res_end.vm_peak_kb << ",\n"
+            << "  \"threads\": " << res_end.threads << ",\n"
+            << "  \"client_alg_flops_per_cycle\": " << client_ctrl_flops_per_cycle << ",\n"
+            << "  \"latency_mean_us\": " << avg_lat << ",\n"
+            << "  \"latency_max_us\": " << max_latency_us << ",\n"
+            << "  \"min_success_rate\": " << min_success_rate << ",\n"
+            << "  \"bad_packets\": " << bad_packet_total << ",\n"
+            << "  \"watchdog_tripped\": " << (watchdog_tripped ? "true" : "false") << ",\n"
+            << "  \"rapl_available\": " << (has_rapl ? "true" : "false") << ",\n"
+            << "  \"rapl_pkg_j\": " << pkg_j << ",\n"
+            << "  \"rapl_avg_w\": " << pkg_w << "\n"
+            << "}\n";
+        std::cout << "  Metricas de recursos guardadas en: " << stats_path << "\n";
+      }
     }
 
     if (logged_steps > 0) {

@@ -134,11 +134,16 @@ En **Terminal 2**, primero `SHADOW` (30 s) y luego `FPGA_CONTROL` (2 min sobre l
 ```
 *(Puedes repetir los Pasos 5.2 y 5.3 cambiando `A4` por `A2`, `A3` o `A1` en menos de 5 min cada una.)*
 
-### Paso 5.4 — Micro-Benchmark Energético y de Latencia CPU (Intel RAPL, 100 % 1 núcleo -> CSV automático)
+### Paso 5.4 — Micro-Benchmark Energético, FLOPs y Recursos CPU (Intel RAPL + `perf stat` PMU)
+Cada corrida de `./panda_controller` y `./nn_udp_server` ya guarda automáticamente su `.stats.json` con **memoria (`MaxRSS/VmRSS`), hilos (`Threads`), `%CPU`, energía Intel RAPL y FLOPs/INT-OPs**. Adicionalmente, corre el micro-benchmark aislado y el conteo hardware de FLOPs retirados por la CPU:
 ```bash
+# 1. Tabla CSV con tamaños FP32 vs INT8, FLOPs vs INT-OPs, latencia, RAM, hilos, %CPU y RAPL:
 for a in A1 A2 A3 A4 A9 A10; do
   sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v2/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench.csv
 done
+
+# 2. Medición en contadores hardware PMU (FLOPs reales retirados por la CPU con perf stat):
+sudo bash ../measure_hw_flops_perf.sh A4 500000
 ```
 
 ### Paso 5.5 — Evaluación Automática (RMSE Articular + Efector Final 3D en mm + Gráficas)

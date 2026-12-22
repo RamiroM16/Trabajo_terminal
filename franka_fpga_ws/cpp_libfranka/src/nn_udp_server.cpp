@@ -24,6 +24,7 @@
 
 #include "nn_inference_engine.hpp"
 #include "protocol_fpga.hpp"
+#include "sys_metrics.hpp"
 
 namespace {
 
@@ -41,6 +42,7 @@ void print_usage(const char* prog) {
       << "  --arch-dir <dir>     Carpeta con .mem/arch_params.svh/fp32_model.bin\n"
       << "                       (ej. ../../fpga/generated_real_v2/A4)\n"
       << "  --port <puerto>      Puerto UDP de escucha (default: 5005)\n"
+      << "  --stats-json <path>  Archivo JSON de metricas CPU/RAM/hilos/FLOPs al salir\n"
       << "  --self-test          Ejecuta verificacion contra vectores dorados y sale\n";
 }
 
@@ -49,6 +51,7 @@ void print_usage(const char* prog) {
 int main(int argc, char** argv) {
   std::string mode;
   std::string arch_dir;
+  std::string stats_json;
   uint16_t port = 5005;
   bool self_test_only = false;
 
@@ -60,6 +63,8 @@ int main(int argc, char** argv) {
       arch_dir = argv[++i];
     } else if (arg == "--port" && i + 1 < argc) {
       port = static_cast<uint16_t>(std::stoul(argv[++i]));
+    } else if (arg == "--stats-json" && i + 1 < argc) {
+      stats_json = argv[++i];
     } else if (arg == "--self-test") {
       self_test_only = true;
     } else {
@@ -147,6 +152,9 @@ int main(int argc, char** argv) {
   double sum_inf_us = 0.0;
   double max_inf_us = 0.0;
 
+  const auto res_start = panda_metrics::take_resource_snapshot();
+  const auto wall_start = std::chrono::steady_clock::now();
+
   while (!g_stop.load(std::memory_order_relaxed)) {
     sockaddr_in cli{};
     socklen_t cli_len = sizeof(cli);
@@ -210,9 +218,52 @@ int main(int argc, char** argv) {
   }
 
   ::close(fd);
+  const auto wall_end = std::chrono::steady_clock::now();
+  const auto res_end = panda_metrics::take_resource_snapshot();
+  const double wall_sec = std::chrono::duration<double>(wall_end - wall_start).count();
+  const double cpu_sec = std::max(0.0, res_end.cpu_sec - res_start.cpu_sec);
+  const double cpu_pct = (wall_sec > 1e-6) ? (100.0 * cpu_sec / wall_sec) : 0.0;
   const double avg_us = (ok_pkts > 0) ? (sum_inf_us / static_cast<double>(ok_pkts)) : 0.0;
-  std::cout << "\n[nn_udp_server] Detenido | pkts_ok=" << ok_pkts
-            << " | pkts_bad=" << bad_pkts
-            << " | inferencia media=" << avg_us << " us | max=" << max_inf_us << " us\n";
+
+  const uint64_t flops_inf = (mode == "fp32") ? fp32_eng.flops_per_inf() : int8_eng.flops_per_inf();
+  const uint64_t intops_inf = (mode == "fp32") ? fp32_eng.intops_per_inf() : int8_eng.intops_per_inf();
+  const std::size_t model_bytes = (mode == "fp32") ? fp32_eng.fp32_bytes() : int8_eng.bram_bytes();
+  const uint64_t total_flops = ok_pkts * flops_inf;
+  const uint64_t total_intops = ok_pkts * intops_inf;
+
+  std::cout << "\n=== RESUMEN SERVIDOR UDP (" << mode << ") ===\n"
+            << "  Paquetes OK / fallidos       : " << ok_pkts << " / " << bad_pkts << "\n"
+            << "  Inferencia media / max       : " << avg_us << " / " << max_inf_us << " us\n"
+            << "  Tamano modelo en memoria     : " << (static_cast<double>(model_bytes) / 1024.0) << " KB\n"
+            << "  FLOPs por inferencia (nucleo): " << flops_inf << " (totales=" << total_flops << ")\n"
+            << "  INT-OPs por inferencia       : " << intops_inf << " (totales=" << total_intops << ")\n"
+            << "  Uso de CPU proceso (%CPU)    : " << cpu_pct << " % (cpu=" << cpu_sec << " s / wall=" << wall_sec << " s)\n"
+            << "  Memoria RAM (MaxRSS / VmRSS) : " << res_end.max_rss_kb << " / " << res_end.vm_rss_kb << " KB\n"
+            << "  Hilos activos (Threads)      : " << res_end.threads << "\n";
+
+  if (stats_json.empty()) stats_json = "nn_server_" + mode + ".stats.json";
+  std::ofstream jfs(stats_json);
+  if (jfs.is_open()) {
+    jfs << "{\n"
+        << "  \"mode\": \"" << mode << "\",\n"
+        << "  \"arch_dir\": \"" << arch_dir << "\",\n"
+        << "  \"pkts_ok\": " << ok_pkts << ",\n"
+        << "  \"pkts_bad\": " << bad_pkts << ",\n"
+        << "  \"avg_inf_us\": " << avg_us << ",\n"
+        << "  \"max_inf_us\": " << max_inf_us << ",\n"
+        << "  \"model_kb\": " << (static_cast<double>(model_bytes) / 1024.0) << ",\n"
+        << "  \"flops_per_inf\": " << flops_inf << ",\n"
+        << "  \"intops_per_inf\": " << intops_inf << ",\n"
+        << "  \"total_flops\": " << total_flops << ",\n"
+        << "  \"total_intops\": " << total_intops << ",\n"
+        << "  \"wall_sec\": " << wall_sec << ",\n"
+        << "  \"cpu_sec\": " << cpu_sec << ",\n"
+        << "  \"cpu_usage_pct\": " << cpu_pct << ",\n"
+        << "  \"max_rss_kb\": " << res_end.max_rss_kb << ",\n"
+        << "  \"vm_rss_kb\": " << res_end.vm_rss_kb << ",\n"
+        << "  \"threads\": " << res_end.threads << "\n"
+        << "}\n";
+    std::cout << "  Metricas guardadas en        : " << stats_json << "\n";
+  }
   return 0;
 }

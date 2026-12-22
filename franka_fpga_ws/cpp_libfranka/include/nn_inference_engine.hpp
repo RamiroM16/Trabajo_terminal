@@ -190,6 +190,20 @@ class Int8BitExactEngine {
     return bytes;
   }
 
+  // En el núcleo entero (emulador 0 LSB / FPGA) hay exactamente 0 FLOPs
+  uint64_t flops_per_inf() const noexcept { return 0; }
+
+  // Conteo exacto de operaciones enteras: 2*MACs + reescalado (mul M0 + add half + shift) + skip si aplica
+  uint64_t intops_per_inf() const noexcept {
+    uint64_t ops = 0;
+    for (const auto& L : layers_) {
+      const uint64_t macs = static_cast<uint64_t>(L.in_dim) * static_cast<uint64_t>(L.out_dim);
+      ops += 2 * macs + 3 * static_cast<uint64_t>(L.out_dim);
+      if (L.has_skip) ops += 4 * static_cast<uint64_t>(L.out_dim);
+    }
+    return ops;
+  }
+
  private:
   static std::string trim(const std::string& s) {
     std::size_t a = 0;
@@ -485,6 +499,24 @@ class Fp32PureEngine {
     }
     return bytes;
   }
+
+  // Conteo exacto de FLOPs FP32: 70 (normalizacion 35 sub + 35 mul) + 2*MACs + ReLU/skip por capa
+  uint64_t flops_per_inf() const noexcept {
+    uint64_t flops = 70;  // 35 restas + 35 multiplicaciones de (x - mu) * inv_r
+    for (std::size_t idx = 0; idx < layers_.size(); ++idx) {
+      const auto& L = layers_[idx];
+      const uint64_t macs = static_cast<uint64_t>(L.in_dim) * static_cast<uint64_t>(L.out_dim);
+      flops += 2 * macs;
+      const bool is_last = (idx + 1 == layers_.size());
+      if (!is_last) {
+        flops += static_cast<uint64_t>(L.out_dim);  // comparacion ReLU
+        if (is_residual_ && idx == 1) flops += static_cast<uint64_t>(L.out_dim);  // suma residual
+      }
+    }
+    return flops;
+  }
+
+  uint64_t intops_per_inf() const noexcept { return 0; }
 
  private:
   bool is_residual_ = false;

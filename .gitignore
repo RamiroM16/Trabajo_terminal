@@ -147,6 +147,7 @@ franka_fpga_ws/fpga/**/*.vcd
 !franka_fpga_ws/ml_qat/results/*.csv
 !franka_fpga_ws/ml_qat/results_v2/*.csv
 !franka_fpga_ws/ml_qat/results_real_*/*.csv
+!franka_fpga_ws/ml_qat/lab_benchmarks*/*.csv
 !franka_fpga_ws/fpga/generated/*.csv
 !franka_fpga_ws/fpga/generated_real_*/*.csv
 !franka_fpga_ws/data/*_meta.json

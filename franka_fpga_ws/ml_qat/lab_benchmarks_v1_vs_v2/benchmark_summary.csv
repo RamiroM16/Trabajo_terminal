@@ -1,0 +1,3 @@
+label,csv,samples,duration_s,joint_rmse_mrad,joint_max_mrad,ee_rmse_mm,ee_p95_mm,ee_max_mm,tau_nn_vs_master_rmse_nm,max_abs_tau_sent_nm,lat_mean_us,lat_p99_us,lat_max_us,crc_ok_pct,watchdog_steps,j1_rmse_mrad,j2_rmse_mrad,j3_rmse_mrad,j4_rmse_mrad,j5_rmse_mrad,j6_rmse_mrad,j7_rmse_mrad
+Real v1 (M*Kp),panda_real_18min.csv,1091849,1091.85,680.471,3296.22,87.625,162.52,252.5,,7.831,15.09,22.15,73.87,100.0,0,131.45,34.72,195.7,86.32,893.89,413.17,1485.7
+Real v2 (PD par),panda_real_18min_v2.csv,1121335,1121.34,12.232,44.62,8.029,14.03,25.96,,7.546,15.11,23.42,84.7,100.0,0,6.74,6.45,5.54,8.48,14.15,10.33,23.47
