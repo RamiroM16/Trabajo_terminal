@@ -19,6 +19,9 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <string>
 
@@ -231,7 +234,21 @@ int main(int argc, char** argv) {
   const uint64_t total_flops = ok_pkts * flops_inf;
   const uint64_t total_intops = ok_pkts * intops_inf;
 
-  std::cout << "\n=== RESUMEN SERVIDOR UDP (" << mode << ") ===\n"
+  // Extraer nombre corto de arquitectura (ej. "A4") y marca temporal para no sobreescribir corridas
+  std::string arch_name = arch_dir;
+  while (!arch_name.empty() && arch_name.back() == '/') arch_name.pop_back();
+  const auto last_sl = arch_name.find_last_of('/');
+  if (last_sl != std::string::npos) arch_name = arch_name.substr(last_sl + 1);
+  if (arch_name.empty()) arch_name = "arch";
+
+  const std::time_t now_t = std::time(nullptr);
+  char ts_buf[32]{};
+  if (const std::tm* lt = std::localtime(&now_t)) {
+    std::strftime(ts_buf, sizeof(ts_buf), "%Y%m%d_%H%M%S", lt);
+  }
+  const std::string ts_str = (ts_buf[0] != '\0') ? std::string(ts_buf) : "run";
+
+  std::cout << "\n=== RESUMEN SERVIDOR UDP (" << mode << " | " << arch_name << ") ===\n"
             << "  Paquetes OK / fallidos       : " << ok_pkts << " / " << bad_pkts << "\n"
             << "  Inferencia media / max       : " << avg_us << " / " << max_inf_us << " us\n"
             << "  Tamano modelo en memoria     : " << (static_cast<double>(model_bytes) / 1024.0) << " KB\n"
@@ -241,11 +258,15 @@ int main(int argc, char** argv) {
             << "  Memoria RAM (MaxRSS / VmRSS) : " << res_end.max_rss_kb << " / " << res_end.vm_rss_kb << " KB\n"
             << "  Hilos activos (Threads)      : " << res_end.threads << "\n";
 
-  if (stats_json.empty()) stats_json = "nn_server_" + mode + ".stats.json";
+  if (stats_json.empty()) {
+    stats_json = "nn_server_" + mode + "_" + arch_name + "_" + ts_str + ".stats.json";
+  }
   std::ofstream jfs(stats_json);
   if (jfs.is_open()) {
     jfs << "{\n"
+        << "  \"timestamp\": \"" << ts_str << "\",\n"
         << "  \"mode\": \"" << mode << "\",\n"
+        << "  \"arch_name\": \"" << arch_name << "\",\n"
         << "  \"arch_dir\": \"" << arch_dir << "\",\n"
         << "  \"pkts_ok\": " << ok_pkts << ",\n"
         << "  \"pkts_bad\": " << bad_pkts << ",\n"
@@ -264,6 +285,34 @@ int main(int argc, char** argv) {
         << "  \"threads\": " << res_end.threads << "\n"
         << "}\n";
     std::cout << "  Metricas guardadas en        : " << stats_json << "\n";
+  }
+
+  // Anexar también a un histórico acumulativo CSV para nunca perder ninguna corrida
+  {
+    const std::string hist_csv = "nn_server_runs.csv";
+    bool need_hdr = false;
+    {
+      std::ifstream chk(hist_csv);
+      need_hdr = (!chk.good() || chk.peek() == std::ifstream::traits_type::eof());
+    }
+    std::ofstream hfs(hist_csv, std::ios::app);
+    if (hfs.is_open()) {
+      if (need_hdr) {
+        hfs << "timestamp,mode,arch_name,pkts_ok,pkts_bad,avg_inf_us,max_inf_us,model_kb,"
+            << "flops_per_inf,intops_per_inf,total_flops,total_intops,wall_sec,cpu_sec,"
+            << "cpu_usage_pct,max_rss_kb,vm_rss_kb,threads,stats_json\n";
+      }
+      hfs << ts_str << "," << mode << "," << arch_name << ","
+          << ok_pkts << "," << bad_pkts << ","
+          << std::fixed << std::setprecision(4) << avg_us << "," << max_inf_us << ","
+          << std::setprecision(2) << (static_cast<double>(model_bytes) / 1024.0) << ","
+          << flops_inf << "," << intops_inf << "," << total_flops << "," << total_intops << ","
+          << std::setprecision(3) << wall_sec << "," << cpu_sec << ","
+          << std::setprecision(2) << cpu_pct << ","
+          << res_end.max_rss_kb << "," << res_end.vm_rss_kb << "," << res_end.threads << ","
+          << stats_json << "\n";
+      std::cout << "  Historico anexado en         : " << hist_csv << "\n";
+    }
   }
   return 0;
 }
