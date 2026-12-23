@@ -1,0 +1,107 @@
+% Tablas LaTeX (booktabs) generadas automáticamente — Cierre Experimental Multiprecisión TT2
+% Requiere: \usepackage{booktabs, multirow}
+
+\begin{table}[htbp]
+\centering
+\caption{Comparativa física en lazo cerrado (1\,kHz, \texttt{--seed 999}, 168.59\,s activos) sobre Franka Emika Panda entre el control tradicional (OE1), ANN \texttt{FP32} (OE2) y QNN \texttt{INT8}/\texttt{INT6}/\texttt{INT4} (0\,LSB).}
+\label{tab:comparativa_maestra_multiprecision}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrc}
+\toprule
+Arq. & Precisión & Mem. [KB] & Red. [\%] & Dur. [s] & RMSE Art. [mrad] & RMSE EE [mm] & P95 EE [mm] & RMSE $\Delta\tau$ [Nm] & RTT P99 [\textmu s] & CRC [\%] & WD \\
+\midrule
+Trad. & \texttt{libfranka} & --- & --- & 171.56 & \textbf{12.41} & \textbf{7.13} & \textbf{11.22} & 0.000 & 27.0 & 100.000 & 0 \\
+\midrule
+A1 & \texttt{FP32} & 9.80 & +0.0 & 168.59 & 12.68 & 7.22 & 11.31 & 0.219 & 113.7 & 99.999 & 0 \\
+A1 & \texttt{INT8} & 2.61 & -73.4 & 168.59 & 13.16 & 7.48 & 11.94 & 0.204 & 119.8 & 100.000 & 0 \\
+A1 & \texttt{INT6} & 2.04 & -79.2 & 168.59 & 13.14 & 7.71 & 12.40 & 0.242 & 81.4 & 99.999 & 0 \\
+A1 & \texttt{INT4} & 1.46 & -85.1 & 2.95$^*$ & 15.51$^*$ & 7.57$^*$ & 15.37$^*$ & 0.608$^*$ & 138.3 & 100.000 & \textbf{Disp.} \\
+\addlinespace[3pt]
+A2 & \texttt{FP32} & 18.30 & +0.0 & 168.59 & 13.60 & 7.55 & 11.45 & 0.207 & 120.0 & 99.999 & 0 \\
+A2 & \texttt{INT8} & 4.83 & -73.6 & 168.59 & 13.34 & 7.46 & 11.57 & 0.182 & 116.6 & 100.000 & 0 \\
+A2 & \texttt{INT6} & 3.73 & -79.6 & 168.59 & 13.11 & 7.67 & 12.78 & 0.227 & 113.3 & 100.000 & 0 \\
+A2 & \texttt{INT4} & 2.63 & -85.6 & 3.21$^*$ & 22.16$^*$ & 10.51$^*$ & 23.56$^*$ & 0.826$^*$ & 112.1 & 100.000 & \textbf{Disp.} \\
+\addlinespace[3pt]
+A3 & \texttt{FP32} & 21.80 & +0.0 & 168.59 & 13.40 & 7.35 & 11.16 & 0.176 & 145.0 & 100.000 & 0 \\
+A3 & \texttt{INT8} & 5.79 & -73.4 & 168.59 & 13.10 & 7.40 & 11.82 & 0.184 & 194.6 & 100.000 & 0 \\
+A3 & \texttt{INT6} & 4.48 & -79.5 & 168.59 & 13.38 & 7.25 & 11.60 & 0.204 & 110.4 & 100.000 & 0 \\
+A3 & \texttt{INT4} & 3.17 & -85.5 & 168.59 & 14.22 & 8.69 & 14.43 & 0.475 & 113.1 & 100.000 & 0 \\
+\addlinespace[3pt]
+A4 & \texttt{FP32} & 43.30 & +0.0 & 168.59 & 13.63 & 7.26 & 11.34 & 0.184 & 147.2 & 99.999 & 0 \\
+A4 & \texttt{INT8} & 11.54 & -73.3 & 168.59 & 13.15 & 7.30 & 11.39 & 0.188 & 110.3 & 100.000 & 0 \\
+A4 & \texttt{INT6} & 8.92 & -79.4 & 168.59 & 13.26 & 7.18 & 11.54 & 0.205 & 133.5 & 100.000 & 0 \\
+A4 & \texttt{INT4} & 6.29 & -85.5 & 168.59 & 14.11 & 8.04 & 13.08 & 0.428 & 110.3 & 100.000 & 0 \\
+\addlinespace[3pt]
+A9 & \texttt{FP32} & 86.30 & +0.0 & 168.59 & 13.82 & 7.43 & 11.72 & 0.200 & 138.9 & 99.999 & 0 \\
+A9 & \texttt{INT8} & 22.30 & -74.2 & 168.59 & 12.96 & 7.26 & 11.58 & 0.217 & 69.8 & 100.000 & 0 \\
+A9 & \texttt{INT6} & 16.99 & -80.3 & 168.59 & 13.61 & 7.47 & 11.86 & 0.216 & 105.1 & 100.000 & 0 \\
+A9 & \texttt{INT4} & 11.68 & -86.5 & 168.59 & 14.53 & 8.66 & 14.45 & 0.476 & 116.5 & 100.000 & 0 \\
+\addlinespace[3pt]
+A10 & \texttt{FP32} & 425.30 & +0.0 & 168.59 & 13.95 & 7.15 & 11.22 & 0.171 & 211.2 & 99.999 & 0 \\
+A10 & \texttt{INT8} & 108.18 & -74.6 & 168.59 & 13.28 & 7.54 & 12.13 & 0.186 & 127.0 & 100.000 & 0 \\
+A10 & \texttt{INT6} & 81.78 & -80.8 & 168.59 & 13.38 & 7.43 & 11.93 & 0.219 & 131.5 & 100.000 & 0 \\
+A10 & \texttt{INT4} & 55.37 & -87.0 & 168.59 & 14.48 & 8.99 & 15.11 & 0.496 & 127.3 & 99.999 & 0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Comparativa energética Nivel 1 (Intel RAPL, 500\,000 iteraciones, gobernador \texttt{performance}) entre el control tradicional analítico completo (\texttt{libfranka::Model}) y las redes \texttt{FP32}/\texttt{INT8}/\texttt{INT6}/\texttt{INT4}.}
+\label{tab:energia_rapl_nivel1}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+Arq. & Trad. [\textmu s] & Trad. [\textmu J] & \texttt{FP32} [\textmu s] & \texttt{FP32} [\textmu J] & \texttt{INT8} [\textmu s] & \texttt{INT8} [\textmu J] & \texttt{INT6} [\textmu J] & \texttt{INT4} [\textmu J] & $\Delta E_{\text{INT8/Trad}}$ [\%] & $\Delta E_{\text{INT8/FP32}}$ [\%] \\
+\midrule
+A1 & 1.15 & 34.83 & 0.95 & 23.04 & 0.86 & 20.74 & 21.27 & 22.03 & -40.4 & -10.0 \\
+A2 & 1.14 & 35.41 & 1.99 & 49.35 & 1.55 & 40.59 & 40.98 & 40.90 & +14.6 & -17.7 \\
+A3 & 1.14 & 33.40 & 2.27 & 52.17 & 2.51 & 62.00 & 62.99 & 62.89 & +85.7 & +18.9 \\
+A4 & 1.16 & 35.56 & 4.85 & 118.81 & 5.07 & 134.63 & 134.58 & 132.56 & +278.6 & +13.3 \\
+A9 & 1.15 & 35.12 & 11.25 & 284.62 & 4.61 & 129.36 & 130.00 & 129.85 & +268.3 & -54.5 \\
+A10 & 1.14 & 34.88 & 70.69 & 1675.95 & 15.71 & 448.20 & 452.67 & 453.43 & +1184.8 & -73.3 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Diagnóstico comparativo entre modo Shadow (lazo abierto, 38\,473 muestras) y operación física en lazo cerrado para \texttt{INT6} e \texttt{INT4}, evidenciando la frontera empírica de estabilidad a 4 bits.}
+\label{tab:shadow_vs_cl_int6_int4}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrl}
+\toprule
+Prec. & Arq. & Mem. [KB] & Shadow RMSE [Nm] & Shadow Máx. $J_{1\text{--}4}$/$J_{5\text{--}7}$ [Nm] & Viol. Shadow & CL RMSE $\Delta\tau$ [Nm] & Estado Lazo Cerrado \\
+\midrule
+\texttt{INT6} & A1 & 2.04 & 0.2373 & 1.75 / 0.41 & 0 & 0.2423 & Estable 168.59\,s (EE=7.71\,mm) \\
+\texttt{INT6} & A2 & 3.73 & 0.2175 & 1.30 / 0.36 & 0 & 0.2273 & Estable 168.59\,s (EE=7.67\,mm) \\
+\texttt{INT6} & A3 & 4.48 & 0.2377 & 1.54 / 0.31 & 0 & 0.2043 & Estable 168.59\,s (EE=7.25\,mm) \\
+\texttt{INT6} & A4 & 8.92 & 0.1993 & 1.54 / 0.44 & 0 & 0.2053 & Estable 168.59\,s (EE=7.18\,mm) \\
+\texttt{INT6} & A9 & 16.99 & 0.2125 & 1.99 / 0.28 & 0 & 0.2158 & Estable 168.59\,s (EE=7.47\,mm) \\
+\texttt{INT6} & A10 & 81.78 & 0.1965 & 1.63 / 0.41 & 0 & 0.2187 & Estable 168.59\,s (EE=7.43\,mm) \\
+\midrule
+\texttt{INT4} & A1 & 1.46 & 0.3761 & 2.30 / 1.01 & 0 & 0.6078 & Watchdog en $t=5.92$\,s (J1: -5.10\,Nm) \\
+\texttt{INT4} & A2 & 2.63 & 0.3396 & 1.97 / 0.87 & 0 & 0.8264 & Watchdog en $t=6.17$\,s (J5: +2.50\,Nm) \\
+\texttt{INT4} & A3 & 3.17 & 0.3451 & 2.31 / 0.64 & 0 & 0.4755 & Estable 168.59\,s (EE=8.69\,mm) \\
+\texttt{INT4} & A4 & 6.29 & 0.3342 & 2.01 / 0.64 & 0 & 0.4276 & Estable 168.59\,s (EE=8.04\,mm) \\
+\texttt{INT4} & A9 & 11.68 & 0.3377 & 2.30 / 0.73 & 0 & 0.4758 & Estable 168.59\,s (EE=8.66\,mm) \\
+\texttt{INT4} & A10 & 55.37 & 0.3390 & 1.93 / 0.66 & 0 & 0.4961 & Estable 168.59\,s (EE=8.99\,mm) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Efecto del determinismo del sistema operativo (\texttt{powersave} + \texttt{SCHED\_OTHER} vs. \texttt{performance} + \texttt{SCHED\_FIFO}) sobre latencia, jitter y fiabilidad UDP en \texttt{A2} y \texttt{A4} \texttt{INT8}.}
+\label{tab:determinismo_rt_perf}
+\begin{tabular}{llrrrrrr}
+\toprule
+Arq. & Configuración OS & Inf. Srv [\textmu s] & RTT Med [\textmu s] & RTT P99 [\textmu s] & RTT Máx [\textmu s] & CRC [\%] & RMSE EE [mm] \\
+\midrule
+A2 & \texttt{powersave} & 5.91 & 77.3 & 226.2 & 398.4 & 99.999 & 7.43 \\
+A2 & \texttt{performance + FIFO} & 2.25 & 65.3 & 116.6 & 202.6 & \textbf{100.000} & 7.46 \\
+A4 & \texttt{powersave} & 11.56 & 77.6 & 223.4 & 406.6 & 99.999 & 7.30 \\
+A4 & \texttt{performance + FIFO} & 6.00 & 76.0 & 110.3 & 191.1 & \textbf{100.000} & 7.30 \\
+\bottomrule
+\end{tabular}
+\end{table}

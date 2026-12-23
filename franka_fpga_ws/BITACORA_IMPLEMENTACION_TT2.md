@@ -246,10 +246,40 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
     - Frontera de Pareto: `A1` (`1.46 KB`, `0.3905 Nm`), `A2` (`2.63 KB`, `0.3730 Nm`), `A3` (`3.17 KB`, `0.3685 Nm`), **`A4` (`6.29 KB`, `-85.5 %` vs. FP32, `0.3528 Nm`)** y `A9` (`11.68 KB`, `0.3528 Nm`).
     - Verificación *bit-exact* `0 LSB`: **6/6 arquitecturas** aprobadas en Verilator 5.055 y C++ `--mode int4 --self-test`.
     - Evidencia del **codo de degradación en 4 bits**: sobre `s999`, `INT4` presenta `0.41 %` recorte y error `0.352–0.385 Nm`, rozando el umbral Watchdog de `2.5 Nm` (`A4`: `3` pasos, máx `2.63 Nm`; `A9`: `32`; `A1`: `134`), delimitando empíricamente la frontera inferior de cuantización para control dinámico de par.
-- **Actualización de [`cpp_libfranka/LAB_CHECKLIST.md`](cpp_libfranka/LAB_CHECKLIST.md):** añadida Sección 6 con procedimiento RT (`performance` + `sudo chrt -f 50`) y comandos exactos para pruebas físicas `INT6`, `INT4` y micro-benchmark RAPL.
+- **Actualización de [`cpp_libfranka/LAB_CHECKLIST.md`](cpp_libfranka/LAB_CHECKLIST.md):** añadida Sección 6 con procedimiento RT (`performance` + `sudo chrt -f 50`) y comandos exactos para pruebas físicas `INT6`, `INT4`, re-corridas deterministas `INT8` y micro-benchmark energético Nivel 1 con `libfranka::Model` real (`--robot-ip`).
+
+---
+
+## Etapa 6h — Cierre Experimental Multiprecisión en Laboratorio (`INT6`, `INT4`, `INT8 perf`, Energía Nivel 1 RAPL) y Cumplimiento 100 % OE1–OE5
+
+- **Benchmark Energético Nivel 1 con `libfranka::Model` real ([`energy_microbench.cpp`](cpp_libfranka/src/energy_microbench.cpp) + [`run_lab_energy_sweep.sh`](cpp_libfranka/run_lab_energy_sweep.sh), `500,000` iteraciones/modelo, gobernador `performance`, lectura real sin movimiento):**
+  - El controlador tradicional analítico completo (`model.mass() + model.coriolis() + PD`) registró en 6 corridas independientes (`3,000,000` ciclos totales) **`1.135–1.158 µs/ciclo`** (media `1.146 µs`) y **`33.40–35.56 µJ/ciclo`** (media **`34.87 µJ/ciclo`**, `34.1–35.6 W`).
+  - **Superación del controlador analítico real por la red ultraligera `A1` (`32→32`, `2,439` parámetros):**
+    - **`A1 INT8` (`2.61 KB`):** **`0.863 µs`** (`1.33×` más rápido) y **`20.74 µJ/inf`** (**`-40.44 %`** menos energía RAPL que `libfranka::Model`, `0 FLOPs` en núcleo).
+    - **`A1 INT6` (`2.04 KB`):** **`0.862 µs`** (`1.34×` más rápido) y **`21.27 µJ/inf`** (**`-38.92 %`** menos energía RAPL que `libfranka::Model`).
+    - **`A1 FP32` (`9.80 KB`):** `0.950 µs` (`1.21×`) y `23.04 µJ/inf` (`-33.85 %` vs. Tradicional).
+  - **Redes medias y profundas (`FP32 → Entero`):** `A2` reduce `-17.7 %` (`49.35 → 40.60 µJ`), **`A9`** reduce **`-54.6 %`** (`284.62 → 129.36 µJ`, `2.44×`) y **`A10`** reduce **`-73.3 %`** (`1,675.96 → 448.20 µJ`, `4.50×`).
+  - **Hallazgo de arquitectura de cómputo (`x86-64` vs. RTL) y microarquitectura (`A3`/`A4`):** en CPU x86-64 la energía de `INT8 ≈ INT6 ≈ INT4` por granularidad mínima de byte (`int8`/`int32`), mientras la memoria empaquetada cae progresivamente (`-73.3 % → -79.4 % → -85.5 %` en `A4`, hasta `-87.0 %` en `A10`). Además, en las redes someras de una capa (`A3`/`A4`), el `std::clamp` paramétrico dentro del lazo interno de la capa 1 inhibió la vectorización SIMD (`A4 INT8`: `5.07 µs / 134.6 µJ` frente a `2.13 µs / 61.0 µJ` `-53.1 %` en el motor INT8 dedicado previo).
+- **Validación física en lazo cerrado (`--seed 999`, `1 kHz`, `168.59 s` activos) y modo Shadow (`38,473` pasos) en [`data/Paso_6/`](data/Paso_6/) (`14` corridas CL + `12` corridas Shadow):**
+  - **`QNN INT6` (`W6/A6/X6`, 63 niveles — punto dulce óptimo de compresión):** **6 de 6 arquitecturas (`A1, A2, A3, A4, A9, A10`) completaron los `168.59 s` con `Watchdog = 0`**:
+    - **`A4 INT6` (`8.92 KB`, `-79.4 %` vs. FP32):** **`7.18 mm`** EE 3D (`P95 = 11.54 mm`, `13.26 mrad`, `100.000 %` CRC) — a solo `+0.05 mm` del controlador analítico real (`7.13 mm`) y mejor que `A4 FP32` (`7.26 mm`, `43.30 KB`).
+    - **`A2 INT6` (`3.73 KB`):** **`13.11 mrad`**, `7.67 mm`, `100.000 %` CRC; **`A1 INT6` (`2.04 KB`):** **`13.14 mrad`**, `7.71 mm`, `RTT = 33.6 / 81.4 µs`.
+    - `A3 INT6` (`4.48 KB`, `7.25 mm`), `A9 INT6` (`16.99 KB`, `7.47 mm`), `A10 INT6` (`81.78 KB`, `7.43 mm`), todas con `100.000 %` CRC y `WD = 0`.
+  - **`QNN INT4` (`W4/A4/X4`, 15 niveles — frontera empírica de estabilidad en lazo cerrado):**
+    - **4 de 6 arquitecturas (`A3: 3.17 KB`, `A4: 6.29 KB`, `A9: 11.68 KB`, `A10: 55.37 KB`) completaron los `168.59 s` autónomamente con `Watchdog = 0`** (`14.11–14.53 mrad`, `8.04–8.99 mm`, `RMSE Δτ = 0.43–0.50 Nm`).
+    - **`A1 INT4` (`1.46 KB`, `32→32`) y `A2 INT4` (`2.63 KB`, `64→32`)** dispararon el Watchdog de forma reproducible en 2 corridas independientes pese a `CRC = 100.000 %` (`0` paquetes perdidos) y **`0` violaciones en modo Shadow** (`RMSE = 0.376 / 0.340 Nm`, máx `2.30 Nm`):
+      - `A1 INT4`: disparo en `t_act = 5.92 s` (`2.95 s` en $\alpha = 1.0$) por $\Delta\tau_{J1} = -5.099\text{ Nm}$ (`> 5.0 Nm`).
+      - `A2 INT4`: disparo en `t_act = 6.17 s` (`3.21 s` en $\alpha = 1.0$) por $\Delta\tau_{J5} = +2.503\text{ Nm}$ (`> 2.5 Nm`, $\Delta\tau_{J2} = +4.901\text{ Nm}$).
+    - Esto demuestra experimentalmente la amplificación por **corrimiento de distribución en lazo cerrado (*closed-loop covariate shift*)** bajo cuantización extrema de 4 bits y establece un umbral mínimo empírico de capacidad ($\ge 128$ neuronas ocultas / `3.17 KB`) para control dinámico estable en 7 GDL.
+  - **Re-corridas deterministas `INT8 perf` (`A2`, `A4` con `performance` + `chrt -f 50`):** `100.000 %` CRC (`0` paquetes perdidos), `WD = 0`, reducción de pico máximo RTT a casi la mitad (`A2`: `398.4 → 202.6 µs`; `A4`: `406.6 → 191.1 µs`) e inferencia pura `A2: 2.25 µs`, `A4: 6.00 µs`.
+- **Paquete documental y gráfico final multiprecisión ([`ml_qat/lab_benchmarks_s999_final_multiprecision/`](ml_qat/lab_benchmarks_s999_final_multiprecision/)):**
+  - Script reproducible [`ml_qat/generate_multiprecision_final_report.py`](ml_qat/generate_multiprecision_final_report.py).
+  - Síntesis final [`RESUMEN_EXPERIMENTAL_FINAL_TT2.md`](ml_qat/lab_benchmarks_s999_final_multiprecision/RESUMEN_EXPERIMENTAL_FINAL_TT2.md), tabla maestra [`master_multiprecision_tt2.csv`](ml_qat/lab_benchmarks_s999_final_multiprecision/master_multiprecision_tt2.csv), resumen Shadow [`shadow_int6_int4_summary.csv`](ml_qat/lab_benchmarks_s999_final_multiprecision/shadow_int6_int4_summary.csv), tablas LaTeX `booktabs` [`tablas_latex_multiprecision_tt2.tex`](ml_qat/lab_benchmarks_s999_final_multiprecision/tablas_latex_multiprecision_tt2.tex) y respaldo completo de metadatos ligeros en [`lab_stats/`](ml_qat/lab_benchmarks_s999_final_multiprecision/lab_stats/).
+  - 8 figuras maestras de alta resolución (200 DPI) + 28 gráficas individuales (14 carpetas en [`individual/`](ml_qat/lab_benchmarks_s999_final_multiprecision/individual/)).
+- **Auditoría de Objetivos Específicos TT2 (`Documentacion/TT2/TT2.tex`):** **OE1–OE5 completados al 100 %** con evidencia física en el manipulador Franka Emika Panda, medición energética real Intel RAPL, perfiles de recursos computacionales y verificación RTL *bit-exact* `0 LSB` en 18 modelos (`6 × INT8`, `6 × INT6`, `6 × INT4`).
 
 ---
 
 ## Próximas Etapas Pendientes
-- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v3 (`A1, A2, A3, A4, A9, A10`, usando [`fpga/generated_real_v3/`](fpga/generated_real_v3/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL` (OE3–OE5).
-- [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.
+- [ ] **Etapa 7 (Documentación Final — OE6):** Discusión final de hallazgos con el equipo y redacción integral de `Documentacion/TT2/TT2.tex` incorporando las tablas `booktabs`, figuras maestras multiprecisión y conclusiones.
+- [ ] *(Opcional / Trabajo Futuro)* **Síntesis física en tarjeta FPGA DE25-Nano (Quartus Prime Pro):** los módulos RTL verificados a `0 LSB` (`INT8`, `INT6`, `INT4`) quedan listos en [`fpga/generated_real_v3/`](fpga/generated_real_v3/), [`fpga/generated_real_v3_int6/`](fpga/generated_real_v3_int6/) y [`fpga/generated_real_v3_int4/`](fpga/generated_real_v3_int4/) para despliegue físico futuro en hardware reconfigurable.

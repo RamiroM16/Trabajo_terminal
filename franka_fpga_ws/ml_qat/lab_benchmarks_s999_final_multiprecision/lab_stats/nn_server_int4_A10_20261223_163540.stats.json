@@ -1,0 +1,21 @@
+{
+  "timestamp": "20261223_163540",
+  "mode": "int4",
+  "arch_name": "A10",
+  "arch_dir": "../../fpga/generated_real_v3_int4/A10",
+  "pkts_ok": 228605,
+  "pkts_bad": 0,
+  "avg_inf_us": 19.0251,
+  "max_inf_us": 80.253,
+  "model_kb": 55.3711,
+  "flops_per_inf": 0,
+  "intops_per_inf": 218261,
+  "total_flops": 0,
+  "total_intops": 49895555905,
+  "wall_sec": 291.655,
+  "cpu_sec": 13.9864,
+  "cpu_usage_pct": 4.79554,
+  "max_rss_kb": 3516,
+  "vm_rss_kb": 3516,
+  "threads": 1
+}

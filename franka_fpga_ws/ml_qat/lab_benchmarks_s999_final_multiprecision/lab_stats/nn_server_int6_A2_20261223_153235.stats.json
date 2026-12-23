@@ -1,0 +1,21 @@
+{
+  "timestamp": "20261223_153235",
+  "mode": "int6",
+  "arch_name": "A2",
+  "arch_dir": "../../fpga/generated_real_v3_int6/A2",
+  "pkts_ok": 228605,
+  "pkts_bad": 0,
+  "avg_inf_us": 2.39113,
+  "max_inf_us": 31.092,
+  "model_kb": 3.73047,
+  "flops_per_inf": 0,
+  "intops_per_inf": 9333,
+  "total_flops": 0,
+  "total_intops": 2133570465,
+  "wall_sec": 274.126,
+  "cpu_sec": 10.3531,
+  "cpu_usage_pct": 3.77676,
+  "max_rss_kb": 2252,
+  "vm_rss_kb": 1672,
+  "threads": 1
+}
