@@ -1,0 +1,21 @@
+{
+  "mode": "FP32_CONTROL",
+  "csv_file": "bench_fp32_A3_s999.csv",
+  "logged_steps": 190130,
+  "wall_sec": 190.917,
+  "cpu_sec": 16.0818,
+  "cpu_usage_pct": 8.42347,
+  "max_rss_kb": 110188,
+  "vm_rss_kb": 110188,
+  "vm_peak_kb": 190816,
+  "threads": 1,
+  "client_alg_flops_per_cycle": 0,
+  "latency_mean_us": 78.2452,
+  "latency_max_us": 359.177,
+  "min_success_rate": 0,
+  "bad_packets": 0,
+  "watchdog_tripped": false,
+  "rapl_available": true,
+  "rapl_pkg_j": 3277.28,
+  "rapl_avg_w": 17.166
+}

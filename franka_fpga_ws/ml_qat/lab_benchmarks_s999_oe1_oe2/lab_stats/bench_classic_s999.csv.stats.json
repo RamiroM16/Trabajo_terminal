@@ -1,0 +1,21 @@
+{
+  "mode": "CLASSIC_COLLECT",
+  "csv_file": "bench_classic_s999.csv",
+  "logged_steps": 190130,
+  "wall_sec": 190.872,
+  "cpu_sec": 17.8595,
+  "cpu_usage_pct": 9.35682,
+  "max_rss_kb": 110140,
+  "vm_rss_kb": 110140,
+  "vm_peak_kb": 190816,
+  "threads": 1,
+  "client_alg_flops_per_cycle": 140,
+  "latency_mean_us": 5.78258,
+  "latency_max_us": 85.741,
+  "min_success_rate": 0,
+  "bad_packets": 0,
+  "watchdog_tripped": false,
+  "rapl_available": true,
+  "rapl_pkg_j": 2706.35,
+  "rapl_avg_w": 14.1789
+}

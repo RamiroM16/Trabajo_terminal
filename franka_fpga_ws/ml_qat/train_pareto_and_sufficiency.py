@@ -77,13 +77,14 @@ def train_single_architecture(
     qat_epochs: int = 20,
     batch_size: int = 2048,
     seed: int = 42,
+    error_headroom: float = 2.5,
 ) -> Dict:
     """Entrena una arquitectura en 2 etapas (FP32 -> QAT Integer-Only) y la exporta."""
     set_seed(seed)
     t0 = time.perf_counter()
 
-    # Escalado ajustado EXCLUSIVAMENTE sobre train (cero data leakage)
-    in_quant = InputQuantizer.fit(X_train_raw, percentile=99.9)
+    # Escalado ajustado EXCLUSIVAMENTE sobre train (cero data leakage) con holgura anti-saturación
+    in_quant = InputQuantizer.fit(X_train_raw, percentile=99.9, error_headroom=error_headroom)
     X_tr = in_quant.normalize_float32(X_train_raw)
     X_va = in_quant.normalize_float32(X_val_raw)
     X_te = in_quant.normalize_float32(X_test_raw)
@@ -368,6 +369,8 @@ def main():
     parser.add_argument("--qat-epochs", type=int, default=40)
     parser.add_argument("--batch-size", type=int, default=4096)
     parser.add_argument("--max-cl-test", type=int, default=8, help="Máximo de trayectorias Test a correr en lazo cerrado.")
+    parser.add_argument("--error-headroom", type=float, default=2.5, help="Factor de holgura en canales e/de del InputQuantizer.")
+    parser.add_argument("--skip-sufficiency", action="store_true", help="Omitir estudio de suficiencia y entrenar solo Pareto A1-A10.")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -409,54 +412,56 @@ def main():
     # =========================================================================
     # ESTUDIO 1: SUFICIENCIA DE DATOS (sobre arquitectura central A5)
     # =========================================================================
-    print("\n=== ESTUDIO 1: SUFICIENCIA DE DATOS (Arquitectura A5: 128->64) ===")
-    cand_targets = [2.0, 4.0, 6.5, 9.5, 16.0]
-    suf_targets = [m for m in cand_targets if m < full_train_min - 1.2] + [full_train_min]
     suf_rows = []
-    for t_min in suf_targets:
-        sub_mask = select_train_subset_by_duration(data, target_minutes=t_min, seed=args.seed)
-        actual_min = float(np.sum(sub_mask)) / 60000.0
-        n_tids = len(np.unique(data["trajectory_id"][sub_mask]))
-        res = train_single_architecture(
-            arch_id="A5",
-            X_train_raw=data["X"][sub_mask],
-            Y_train=data["Y"][sub_mask],
-            X_val_raw=X_val,
-            Y_val=Y_val,
-            X_test_raw=X_test,
-            Y_test=Y_test,
-            device=device,
-            fp32_epochs=args.fp32_epochs,
-            qat_epochs=args.qat_epochs,
-            batch_size=args.batch_size,
-            seed=args.seed,
-        )
-        cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
-            "cl_rmse_mrad": float("nan"), "cl_max_err_mrad": float("nan"), "cl_collisions": 0
-        }
-        row = {
-            "train_minutes": round(actual_min, 2),
-            "train_samples": int(np.sum(sub_mask)),
-            "train_trajectories": int(n_tids),
-            "int_train_rmse_nm": round(res["int_train_rmse_nm"], 5),
-            "fp32_test_rmse_nm": round(res["fp32_test_rmse_nm"], 5),
-            "qat_test_rmse_nm": round(res["qat_test_rmse_nm"], 5),
-            "int_test_rmse_nm": round(res["int_test_rmse_nm"], 5),
-            "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3) if has_closed_loop else None,
-            "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2) if has_closed_loop else None,
-            "cl_collisions": cl["cl_collisions"] if has_closed_loop else None,
-        }
-        suf_rows.append(row)
-        cl_str = f" | Lazo Cerrado={row['cl_rmse_mrad']:.2f} mrad (max={row['cl_max_err_mrad']:.2f}, col={cl['cl_collisions']})" if has_closed_loop else ""
-        print(
-            f"  {actual_min:5.2f} min ({n_tids:2d} tray, {row['train_samples']:9,d} m) | "
-            f"Tr={row['int_train_rmse_nm']:.4f} | FP32={row['fp32_test_rmse_nm']:.4f} | "
-            f"INT8={row['int_test_rmse_nm']:.4f} Nm{cl_str}"
-        )
+    if not args.skip_sufficiency:
+        print("\n=== ESTUDIO 1: SUFICIENCIA DE DATOS (Arquitectura A5: 128->64) ===")
+        cand_targets = [2.0, 4.0, 6.5, 9.5, 16.0]
+        suf_targets = [m for m in cand_targets if m < full_train_min - 1.2] + [full_train_min]
+        for t_min in suf_targets:
+            sub_mask = select_train_subset_by_duration(data, target_minutes=t_min, seed=args.seed)
+            actual_min = float(np.sum(sub_mask)) / 60000.0
+            n_tids = len(np.unique(data["trajectory_id"][sub_mask]))
+            res = train_single_architecture(
+                arch_id="A5",
+                X_train_raw=data["X"][sub_mask],
+                Y_train=data["Y"][sub_mask],
+                X_val_raw=X_val,
+                Y_val=Y_val,
+                X_test_raw=X_test,
+                Y_test=Y_test,
+                device=device,
+                fp32_epochs=args.fp32_epochs,
+                qat_epochs=args.qat_epochs,
+                batch_size=args.batch_size,
+                seed=args.seed,
+                error_headroom=args.error_headroom,
+            )
+            cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
+                "cl_rmse_mrad": float("nan"), "cl_max_err_mrad": float("nan"), "cl_collisions": 0
+            }
+            row = {
+                "train_minutes": round(actual_min, 2),
+                "train_samples": int(np.sum(sub_mask)),
+                "train_trajectories": int(n_tids),
+                "int_train_rmse_nm": round(res["int_train_rmse_nm"], 5),
+                "fp32_test_rmse_nm": round(res["fp32_test_rmse_nm"], 5),
+                "qat_test_rmse_nm": round(res["qat_test_rmse_nm"], 5),
+                "int_test_rmse_nm": round(res["int_test_rmse_nm"], 5),
+                "cl_rmse_mrad": round(cl["cl_rmse_mrad"], 3) if has_closed_loop else None,
+                "cl_max_err_mrad": round(cl["cl_max_err_mrad"], 2) if has_closed_loop else None,
+                "cl_collisions": cl["cl_collisions"] if has_closed_loop else None,
+            }
+            suf_rows.append(row)
+            cl_str = f" | Lazo Cerrado={row['cl_rmse_mrad']:.2f} mrad (max={row['cl_max_err_mrad']:.2f}, col={cl['cl_collisions']})" if has_closed_loop else ""
+            print(
+                f"  {actual_min:5.2f} min ({n_tids:2d} tray, {row['train_samples']:9,d} m) | "
+                f"Tr={row['int_train_rmse_nm']:.4f} | FP32={row['fp32_test_rmse_nm']:.4f} | "
+                f"INT8={row['int_test_rmse_nm']:.4f} Nm{cl_str}"
+            )
 
-    df_suf = pd.DataFrame(suf_rows)
-    df_suf.to_csv(out_dir / "data_sufficiency.csv", index=False)
-    plot_data_sufficiency(df_suf, out_dir / "data_sufficiency_curve.png", has_closed_loop=has_closed_loop)
+        df_suf = pd.DataFrame(suf_rows)
+        df_suf.to_csv(out_dir / "data_sufficiency.csv", index=False)
+        plot_data_sufficiency(df_suf, out_dir / "data_sufficiency_curve.png", has_closed_loop=has_closed_loop)
 
     # =========================================================================
     # ESTUDIO 2: EMBUDO PARETO DE LAS 10 ARQUITECTURAS (A1-A10)
@@ -479,6 +484,7 @@ def main():
             qat_epochs=args.qat_epochs,
             batch_size=args.batch_size,
             seed=args.seed,
+            error_headroom=args.error_headroom,
         )
         cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
             "cl_rmse_mrad": None, "cl_max_err_mrad": None, "cl_max_torque_rate_nms": None, "cl_collisions": None, "cl_stable": None

@@ -174,6 +174,47 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 6d — Benchmarks Físicos Oficiales en Franka Emika Panda (`--seed 999`), Energía Real Intel RAPL y Diagnóstico de Saturación `INT8` en `J7`
+
+- **Cierre experimental de OE1 y OE2 en el manipulador físico (`libfranka 0.9.0-1`, `1 kHz`, trayectoria `--seed 999` nunca vista en entrenamiento, `168.6–171.6 s` activos por corrida):**
+  - Las 7 corridas autónomas (`Tradicional` + `FP32 A1, A2, A3, A4, A9, A10`) completaron al 100 % con **`CRC = 100.00 %`** y **`Watchdog = 0`**:
+    - **`Tradicional (OE1)`:** RMSE articular **`12.41 mrad`** (`máx 44.02`), **RMSE efector final 3D = `7.13 mm`** (`P95 = 11.22 mm`), latencia `5.9 / 27.0 / 85.7 µs` (`media / P99 / máx`), `14.18 W` RAPL.
+    - **`FP32 A1` (`9.8 KB`, `2,439` params — mejor precisión articular neuronal):** **`12.68 mrad`**, **EE 3D = `7.22 mm`** (`P95 = 11.31 mm`), `34.3 / 113.7 µs`, `16.50 W` — a sólo `+0.27 mrad` y `+0.09 mm` del controlador analítico, superando a `A10` (`13.95 mrad`, `425.3 KB`).
+    - Resto de la familia FP32: `A2` (`13.60 mrad`, `7.55 mm`), `A3` (`13.40 mrad`, `7.35 mm`, mejor `P95 = 11.16 mm`), `A4` (`13.63 mrad`, `7.26 mm`), `A9` (`13.82 mrad`, `7.43 mm`), `A10` (`13.95 mrad`, `7.15 mm`).
+  - Gráficas comparativas superpuestas (alineadas en tiempo de trayectoria) + carpetas individuales y resúmenes ligeros archivados en [`ml_qat/lab_benchmarks_s999_oe1_oe2/`](ml_qat/lab_benchmarks_s999_oe1_oe2/) y [`lab_stats/`](ml_qat/lab_benchmarks_s999_oe1_oe2/lab_stats/).
+- **Medición hardware de energía (Intel RAPL) y reducción de FLOPs en la PC del laboratorio ([`lab_stats/lab_cpu_microbench.csv`](ml_qat/lab_benchmarks_s999_oe1_oe2/lab_stats/lab_cpu_microbench.csv), `500,000` inferencias/red, `P_idle = 3.36–3.75 W`):**
+  - **`A1`:** `4,870 → 0/112 FLOPs` (**`-97.70 %`**), `26.18 → 14.52 µJ/inf` (**`-44.5 %` energía**), `2.00×` speedup CPU, `9.80 → 2.61 KB` (`-73.3 %`).
+  - **`A2`:** `9,190 → 0/112 FLOPs` (**`-98.78 %`**), `52.45 → 23.57 µJ/inf` (**`-55.1 %` energía**), `2.52×` speedup CPU.
+  - **`A3`:** `10,950 → 0/112 FLOPs` (**`-98.98 %`**), `61.34 → 30.22 µJ/inf` (**`-50.7 %` energía**), `2.24×` speedup CPU.
+  - **`A4`:** `21,830 → 0/112 FLOPs` (**`-99.49 %`**), `130.19 → 61.01 µJ/inf` (**`-53.1 %` energía**), `2.34×` speedup CPU, `43.30 → 11.54 KB` (`-73.3 %`).
+  - **`A9`:** `43,974 → 0/112 FLOPs` (**`-99.75 %`**), `306.96 → 94.84 µJ/inf` (**`-69.1 %` energía**), `3.60×` speedup CPU; `%CPU` en servidor a 1 kHz cayó de `5.34 %` a `4.35 %`.
+  - **`A10`:** `217,030 → 0/112 FLOPs` (**`-99.95 %`**), `1,841.31 → 387.76 µJ/inf` (**`-78.9 %` energía**), `5.52×` speedup CPU; `%CPU` en servidor a 1 kHz cayó de `11.02 %` (`82.3 µs`) a **`5.17 %`** (`17.5 µs`), con `1` solo hilo y `MaxRSS = 3.05 MB` constantes en INT8.
+  - Figura de evidencia: [`ml_qat/lab_benchmarks_s999_oe1_oe2/comparativa_energia_flops_rapl_tt2.png`](ml_qat/lab_benchmarks_s999_oe1_oe2/comparativa_energia_flops_rapl_tt2.png).
+- **Diagnóstico en lazo cerrado del disparo del *Watchdog* en `bench_int8_cpu_*_s999` (hallazgo físico de cuantización):**
+  - En los 6 experimentos autónomos `INT8` (`A1..A10`), durante la ventana previa a saturación (`t = 3–17 s`, `alpha = 1.0`), `INT8` empató prácticamente con `FP32` (`12.87–13.43 mrad` vs. `12.51–12.91 mrad`).
+  - A partir de `t ≈ 17.5 s`, el error de la muñeca `e_7` superó el techo `P99.9` sin holgura del `InputQuantizer` v2 (`±38.7 mrad`), saturando el canal `q_in[20] = +127`. Al quedar ciego a errores mayores, `INT8` topó su salida en `~1.05–1.15 Nm` (umbral de fricción seca de `J7`), mientras `FP32` sin recorte vio `52.6 mrad` y aplicó `1.33 Nm` para recuperar el seguimiento.
+  - En `t = 21.88 s` de trayectoria activa (`24.1–24.3 s` desde inicio), al excederse `|τ_nn - τ_m| > 2.5 Nm`, el **Watchdog de software** devolvió el control al maestro con *crossfade* suave de `0.5 s` y **cero paros físicos** en las 6 corridas. Evidencia gráfica: [`diagnostico_saturacion_j7_int8_s999.png`](ml_qat/lab_benchmarks_s999_oe1_oe2/diagnostico_saturacion_j7_int8_s999.png).
+  - **Acción correctiva inmediata (Etapa 6e):** añadir factor de holgura `2.5×` a los canales de error `e` y `de` (`r[14:28] *= 2.5`) en [`ml_qat/data_utils.py`](ml_qat/data_utils.py), elevando el rango lineal de `e_7` a `±96.8 mrad` (`0.76 mrad/LSB`) y reentrenando QAT v3 + verificación RTL `0 LSB`.
+
+---
+
+## Etapa 6e — Corrección de Holgura Dinámica en `InputQuantizer` (`v3`), Reentrenamiento QAT y Validación Anti-Saturación `0 LSB`
+
+- **Corrección implementada en [`ml_qat/data_utils.py`](ml_qat/data_utils.py) y [`ml_qat/train_pareto_and_sufficiency.py`](ml_qat/train_pareto_and_sufficiency.py):**
+  - Se aplicaron factores de holgura (*headroom*) calibrados empíricamente sobre los 35 canales del cuantizador de entrada `InputQuantizer.fit`: `dq × 1.3`, `e × 2.5`, `de × 2.5` y `ddq_d × 1.6` (elevando el rango lineal de `e_7` de `±38.65 mrad` a **`±96.63 mrad`** con resolución `0.76 mrad/LSB`, sin modificar el protocolo UDP ni el RTL).
+- **Reentrenamiento QAT Integer-Only `v3` sobre el dataset físico real v2 ([`ml_qat/results_real_v3_headroom/`](ml_qat/results_real_v3_headroom/)):**
+  - Además de eliminar el recorte en entrada, el RMSE offline en Test mejoró respecto a v2, dejando una frontera de Pareto aún más limpia (**`['A1', 'A4']`**):
+    - **`A1` (`2.61 KB` BRAM):** bajó de `0.2211` (v2) a **`0.1934 Nm`** (`-12.5 %`, `gap = 1.71×`, prácticamente empatando con `A10` `0.1921 Nm` usando `41.4×` menos memoria).
+    - **`A4` (`11.54 KB` BRAM — nuevo récord global INT8):** bajó de `0.1888` (v2) a **`0.1800 Nm`** (`par = 0.00071 Nm`), superando a `A10` (`108.18 KB`, `0.1921 Nm`) con `9.4×` menos BRAM.
+- **Exportación y verificación bit-exacta `0 LSB` (`v3`) ([`fpga/generated_real_v3/`](fpga/generated_real_v3/)):**
+  - Verificadas en Verilator 5.055 las 6 arquitecturas (`A1, A2, A3, A4, A9, A10`) $\times$ 1,000 vectores reales = **42,000 salidas `int16` con `MaxErr = 0 LSB`** (reporte: [`rtl_verification_report.csv`](fpga/generated_real_v3/rtl_verification_report.csv)) + modelos `fp32_model.bin` listos para `nn_udp_server`.
+- **Verificación anti-saturación sobre los 171,600 pasos físicos inéditos de `--seed 999` (`bench_fp32_A4_s999.csv`):**
+  - Tasa de recorte en los 35 canales: bajó de **`0.6459 %` global / `17.3493 %` en `e_7` (v2)** a **`0.0000 %` exacto en todos los canales (v3)**.
+  - Error RMS en los `22,829` pasos críticos de muñeca (`|e_7| > 38.7 mrad`): cayó **3.1× a 12.1×** en todas las redes (`A1`: `0.1460 → 0.0121 Nm`, `A4`: `0.1787 → 0.0573 Nm`, `A9`: `0.1720 → 0.0272 Nm`, `A10`: `0.1719 → 0.0546 Nm`).
+  - Barrido de extrapolación en `J7` (`e_7 = 20..90 mrad`): mientras `INT8 A4 v2` se congelaba en `0.766 Nm` desde `35 mrad`, **`INT8 A4 v3`** responde linealmente hasta **`1.957 Nm` en `90 mrad`**.
+
+---
+
 ## Próximas Etapas Pendientes
 - [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v2 (`A1, A2, A3, A4` y contraste `A9/A10`, usando [`fpga/generated_real_v2/`](fpga/generated_real_v2/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.

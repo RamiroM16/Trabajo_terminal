@@ -23,11 +23,28 @@ class InputQuantizer:
     k: np.ndarray    # (35,) float64 (= 127.0 / r)
 
     @classmethod
-    def fit(cls, X_train: np.ndarray, percentile: float = 99.9) -> "InputQuantizer":
+    def fit(
+        cls,
+        X_train: np.ndarray,
+        percentile: float = 99.9,
+        error_headroom: float = 2.5,
+        vel_headroom: float = 1.3,
+        acc_headroom: float = 1.6,
+    ) -> "InputQuantizer":
+        """Ajusta cuantizador offline con margen de holgura (headroom) en canales dinámicos
+        para evitar saturación de entrada int8 [-127, +127] ante transitorios en lazo cerrado
+        en trayectorias inéditas (hallazgo físico Etapa 6d en J7).
+
+        Orden de los 35 canales: q[0:7], dq[7:14], e[14:21], de[21:28], ddq_d[28:35].
+        """
         X64 = np.asarray(X_train, dtype=np.float64)
         mu = np.mean(X64, axis=0)
         r = np.percentile(np.abs(X64 - mu), percentile, axis=0)
         r = np.maximum(r, 1e-4)
+        if X64.shape[1] == 35:
+            r[7:14] *= float(vel_headroom)
+            r[14:28] *= float(error_headroom)
+            r[28:35] *= float(acc_headroom)
         k = 127.0 / r
         return cls(mu=mu, r=r, k=k)
 

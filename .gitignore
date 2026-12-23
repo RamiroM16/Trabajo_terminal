@@ -138,6 +138,10 @@ dataset_ur3_*/
 franka_fpga_ws/data/*.npz
 franka_fpga_ws/data/*.pkl
 franka_fpga_ws/data/*.csv
+franka_fpga_ws/data/*.stats.json
+franka_fpga_ws/data/panda_controller
+franka_fpga_ws/data/nn_udp_server
+franka_fpga_ws/data/energy_microbench
 franka_fpga_ws/.tools/
 franka_fpga_ws/fpga/**/obj_dir/
 franka_fpga_ws/fpga/**/*.vvp
@@ -148,6 +152,7 @@ franka_fpga_ws/fpga/**/*.vcd
 !franka_fpga_ws/ml_qat/results_v2/*.csv
 !franka_fpga_ws/ml_qat/results_real_*/*.csv
 !franka_fpga_ws/ml_qat/lab_benchmarks*/*.csv
+!franka_fpga_ws/ml_qat/lab_benchmarks*/**/*.csv
 !franka_fpga_ws/fpga/generated/*.csv
 !franka_fpga_ws/fpga/generated_real_*/*.csv
 !franka_fpga_ws/data/*_meta.json

@@ -90,9 +90,11 @@ def evaluate_csv(
     plot_stride: int = 10,
 ) -> RunTrace:
     df = pd.read_csv(csv_path)
-    act = df[df["traj_type"].isin(["poly7", "fourier"])].copy()
-    if len(act) == 0:
-        act = df.copy()
+    act_all = df[df["traj_type"].isin(["poly7", "fourier"])].copy()
+    if len(act_all) == 0:
+        act_all = df.copy()
+    first_act_step = int(act_all["step"].iloc[0]) if "step" in act_all.columns else 0
+    act = act_all
 
     # Si hubo crossfade (alpha > 0 en algún punto), evaluar métricas sobre régimen autónomo (alpha >= 0.99)
     has_nn_ctrl = (act["alpha"].max() > 0.5) if "alpha" in act.columns else False
@@ -154,7 +156,10 @@ def evaluate_csv(
     for j in range(7):
         metrics[f"j{j+1}_rmse_mrad"] = round(float(joint_rmse_mrad[j]), 2)
 
-    t_full = np.arange(len(Q), dtype=np.float64) / 1000.0
+    if "step" in act.columns:
+        t_full = (act["step"].to_numpy(dtype=np.float64) - float(first_act_step)) / 1000.0
+    else:
+        t_full = np.arange(len(Q), dtype=np.float64) / 1000.0
     t_ee = t_full[::fk_stride]
     return RunTrace(
         label=label,
@@ -270,11 +275,18 @@ def plot_overlay_tracking_error_7joints(
 def _same_reference(traces: List[RunTrace]) -> bool:
     if len(traces) <= 1:
         return True
-    ref = traces[0].Qd
+    ref = traces[0]
     for tr in traces[1:]:
-        n = min(len(ref), len(tr.Qd))
-        if n == 0 or float(np.max(np.abs(ref[:n] - tr.Qd[:n]))) > 1e-2:
+        t_lo = max(float(ref.t_s[0]), float(tr.t_s[0]))
+        t_hi = min(float(ref.t_s[-1]), float(tr.t_s[-1]))
+        if t_hi <= t_lo + 1.0:
             return False
+        t_grid = np.linspace(t_lo, t_hi, 300)
+        for j in range(7):
+            qd_ref = np.interp(t_grid, ref.t_s, ref.Qd[:, j])
+            qd_tr = np.interp(t_grid, tr.t_s, tr.Qd[:, j])
+            if float(np.max(np.abs(qd_ref - qd_tr))) > 2e-2:
+                return False
     return True
 
 
@@ -317,18 +329,21 @@ def plot_overlay_q_vs_qd_7joints(
     ax_leg = flat_ax[7]
     ax_leg.axis("off")
     handles, labels = flat_ax[0].get_legend_handles_labels()
-    ax_leg.legend(handles, labels, loc="upper center", fontsize=8.6, frameon=True, title="Curvas Superpuestas",
-                  title_fontsize=9.6)
+    ncol = 2 if len(handles) > 5 else 1
+    ax_leg.legend(handles, labels, loc="upper center", ncol=ncol, fontsize=7.6 if ncol == 2 else 8.6,
+                  frameon=True, title="Curvas Superpuestas", title_fontsize=9.2,
+                  bbox_to_anchor=(0.5, 1.0))
     lines = ["Resumen RMSE por corrida (ventana completa):"]
     for tr in traces:
         m = tr.metrics
         lines.append(
             f"• {tr.label}: Articular = {m['joint_rmse_mrad']:.2f} mrad | "
-            f"Efector Final = {m['ee_rmse_mm']:.2f} mm (P95 = {m['ee_p95_mm']:.2f} mm)"
+            f"EE = {m['ee_rmse_mm']:.2f} mm (P95 = {m['ee_p95_mm']:.2f} mm)"
         )
-    ax_leg.text(0.5, 0.28, "\n".join(lines), ha="center", va="top", fontsize=8.4,
-                color="#334155", linespacing=1.45,
-                bbox=dict(boxstyle="round,pad=0.5", fc="#F8FAFC", ec="#CBD5E1"))
+    ax_leg.text(0.5, 0.48 if ncol == 2 else 0.34, "\n".join(lines), ha="center", va="top",
+                fontsize=7.6 if len(traces) > 5 else 8.4,
+                color="#334155", linespacing=1.28,
+                bbox=dict(boxstyle="round,pad=0.40", fc="#F8FAFC", ec="#CBD5E1"))
 
     fig.tight_layout(rect=[0, 0, 1, 0.965])
     fig.savefig(out_path, dpi=200, bbox_inches="tight")

@@ -1,0 +1,21 @@
+{
+  "timestamp": "20261222_142218",
+  "mode": "int8",
+  "arch_name": "A9",
+  "arch_dir": "../../fpga/generated_real_v2/A9",
+  "pkts_ok": 228605,
+  "pkts_bad": 0,
+  "avg_inf_us": 4.52632,
+  "max_inf_us": 68.866,
+  "model_kb": 22.3008,
+  "flops_per_inf": 0,
+  "intops_per_inf": 44821,
+  "total_flops": 0,
+  "total_intops": 10246304705,
+  "wall_sec": 271.43,
+  "cpu_sec": 11.8128,
+  "cpu_usage_pct": 4.35206,
+  "max_rss_kb": 3048,
+  "vm_rss_kb": 2532,
+  "threads": 1
+}

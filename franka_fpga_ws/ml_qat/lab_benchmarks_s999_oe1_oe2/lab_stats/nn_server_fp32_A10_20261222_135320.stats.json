@@ -1,0 +1,21 @@
+{
+  "timestamp": "20261222_135320",
+  "mode": "fp32",
+  "arch_name": "A10",
+  "arch_dir": "../../fpga/generated_real_v2/A10",
+  "pkts_ok": 228605,
+  "pkts_bad": 0,
+  "avg_inf_us": 82.2738,
+  "max_inf_us": 433.344,
+  "model_kb": 425.301,
+  "flops_per_inf": 217030,
+  "intops_per_inf": 0,
+  "total_flops": 49614143150,
+  "total_intops": 0,
+  "wall_sec": 255.397,
+  "cpu_sec": 28.1347,
+  "cpu_usage_pct": 11.0161,
+  "max_rss_kb": 3904,
+  "vm_rss_kb": 3904,
+  "threads": 1
+}

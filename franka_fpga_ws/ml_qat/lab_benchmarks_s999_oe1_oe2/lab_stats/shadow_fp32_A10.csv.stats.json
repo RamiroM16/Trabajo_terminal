@@ -1,0 +1,21 @@
+{
+  "mode": "FP32_SHADOW",
+  "csv_file": "shadow_fp32_A10.csv",
+  "logged_steps": 38473,
+  "wall_sec": 38.7718,
+  "cpu_sec": 3.7203,
+  "cpu_usage_pct": 9.59537,
+  "max_rss_kb": 27660,
+  "vm_rss_kb": 27660,
+  "vm_peak_kb": 122440,
+  "threads": 1,
+  "client_alg_flops_per_cycle": 0,
+  "latency_mean_us": 58.5539,
+  "latency_max_us": 428.638,
+  "min_success_rate": 0,
+  "bad_packets": 2,
+  "watchdog_tripped": false,
+  "rapl_available": true,
+  "rapl_pkg_j": 692.087,
+  "rapl_avg_w": 17.8503
+}

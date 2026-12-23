@@ -1,0 +1,21 @@
+{
+  "mode": "SHADOW",
+  "csv_file": "shadow_int8_A1.csv",
+  "logged_steps": 38473,
+  "wall_sec": 38.8612,
+  "cpu_sec": 3.03599,
+  "cpu_usage_pct": 7.8124,
+  "max_rss_kb": 28084,
+  "vm_rss_kb": 28084,
+  "vm_peak_kb": 122440,
+  "threads": 1,
+  "client_alg_flops_per_cycle": 112,
+  "latency_mean_us": 73.6795,
+  "latency_max_us": 250.675,
+  "min_success_rate": 0,
+  "bad_packets": 0,
+  "watchdog_tripped": false,
+  "rapl_available": true,
+  "rapl_pkg_j": 643.296,
+  "rapl_avg_w": 16.5537
+}
