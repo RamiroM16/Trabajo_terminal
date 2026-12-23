@@ -137,3 +137,13 @@ Para evitar que un agente principal pierda el hilo de su tarea o sature su venta
    * El subagente efímero procesa la tarea en su propio contexto aislado.
    * El subagente efímero devuelve una respuesta ejecutiva y sintetizada al agente principal.
    * El subagente efímero concluye su ciclo de vida, permitiendo que el agente principal incorpore los hallazgos sin haber sacrificado su hilo de razonamiento.
+
+---
+
+## 5. Protocolo de Sincronización Multi-Máquina (`CONTEXTO_SESIONES.md`)
+
+El proyecto se desarrolla de forma colaborativa alternando entre **Laptop**, **PC de Escritorio (RTX 4070 Ti / Quartus / FPGA)** y **Intel NUC de Laboratorio (Franka Emika Panda)**. Para unificar el entorno de trabajo y asegurar que ninguna discusión técnica se pierda antes de redactar `Documentacion/TT2/TT2.tex`:
+
+1. **Lectura obligatoria al retomar o tras `git pull`:** Al iniciar una sesión de trabajo o ponerse al corriente después de sincronizar el repositorio, el agente debe leer [`CONTEXTO_SESIONES.md`](CONTEXTO_SESIONES.md) (y seguir `.agents/skills/sincronizacion-multi-maquina/SKILL.md`) para conocer el estado vigente, las decisiones acordadas y el siguiente paso dejado por la otra máquina.
+2. **Actualización obligatoria antes de `git push`:** Al finalizar avances relevantes, experimentos, síntesis o discusiones importantes sobre resultados y redacción, el agente debe actualizar `CONTEXTO_SESIONES.md` (Snapshot, Acuerdos para `TT2.tex` y Registro Cronológico de Sesiones) e incluirlo en el `commit` y `push`.
+3. **Insumo obligatorio para `TT2.tex`:** Al redactar o revisar `Documentacion/TT2/TT2.tex`, el redactor debe incorporar todos los puntos registrados en la Sección 2 de `CONTEXTO_SESIONES.md` (análisis de latencia RTT vs. cómputo puro, arquitectura x86-64 vs. embebidos con CORDIC/NPU y FPGA dedicada, frontera de estabilidad `INT4` Shadow vs. Lazo Cerrado, determinismo RT y resultados de FPGA si se ejecutan).
