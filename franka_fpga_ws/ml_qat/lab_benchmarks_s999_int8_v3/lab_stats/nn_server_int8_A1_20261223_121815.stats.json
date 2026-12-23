@@ -1,0 +1,21 @@
+{
+  "timestamp": "20261223_121815",
+  "mode": "int8",
+  "arch_name": "A1",
+  "arch_dir": "../../fpga/generated_real_v3/A1",
+  "pkts_ok": 190131,
+  "pkts_bad": 0,
+  "avg_inf_us": 0.957695,
+  "max_inf_us": 54.608,
+  "model_kb": 2.61328,
+  "flops_per_inf": 0,
+  "intops_per_inf": 4949,
+  "total_flops": 0,
+  "total_intops": 940958319,
+  "wall_sec": 339.252,
+  "cpu_sec": 9.04573,
+  "cpu_usage_pct": 2.66637,
+  "max_rss_kb": 3268,
+  "vm_rss_kb": 2576,
+  "threads": 1
+}

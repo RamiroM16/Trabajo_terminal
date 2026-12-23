@@ -1,0 +1,21 @@
+{
+  "mode": "FPGA_CONTROL",
+  "csv_file": "bench_int8_cpu_A10_s999_v3.csv",
+  "logged_steps": 190130,
+  "wall_sec": 190.844,
+  "cpu_sec": 20.5764,
+  "cpu_usage_pct": 10.7818,
+  "max_rss_kb": 110248,
+  "vm_rss_kb": 110248,
+  "vm_peak_kb": 190820,
+  "threads": 1,
+  "client_alg_flops_per_cycle": 112,
+  "latency_mean_us": 77.0792,
+  "latency_max_us": 196.711,
+  "min_success_rate": 0,
+  "bad_packets": 0,
+  "watchdog_tripped": false,
+  "rapl_available": true,
+  "rapl_pkg_j": 1824.11,
+  "rapl_avg_w": 9.55817
+}

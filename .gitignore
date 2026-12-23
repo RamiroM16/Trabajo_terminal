@@ -135,10 +135,10 @@ tensorboard/
 # Datasets muy pesados generados (>100MB superan el límite de GitHub)
 *.csv
 dataset_ur3_*/
-franka_fpga_ws/data/*.npz
-franka_fpga_ws/data/*.pkl
-franka_fpga_ws/data/*.csv
-franka_fpga_ws/data/*.stats.json
+franka_fpga_ws/data/**/*.npz
+franka_fpga_ws/data/**/*.pkl
+franka_fpga_ws/data/**/*.csv
+franka_fpga_ws/data/**/*.stats.json
 franka_fpga_ws/data/panda_controller
 franka_fpga_ws/data/nn_udp_server
 franka_fpga_ws/data/energy_microbench

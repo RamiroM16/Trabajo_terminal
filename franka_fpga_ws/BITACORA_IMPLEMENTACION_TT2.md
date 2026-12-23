@@ -215,6 +215,26 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 6f — Cierre de Benchmarks Físicos `INT8 v3` (0 Watchdogs, 0 % Saturación), Hallazgo de Determinismo Linux y Consolidación para `TT2.tex`
+
+- **Validación física completa de las 6 redes `INT8 v3` (*Integer-Only*, `0 LSB`) en el Franka Emika Panda (`--seed 999`, `168.59 s` activos = `168,588` pasos/corrida, `1,011,528` pasos acumulados):**
+  - Las **6 corridas (`A1, A2, A3, A4, A9, A10`)** completaron al **100 % con `Watchdog = 0` y `0` muestras saturadas en los 35 canales**, confirmando la solución definitiva al problema de `J7` (`24.75–26.04 mrad` frente a `23.62 mrad` del tradicional).
+  - **`INT8 v3` superó a `FP32` en precisión articular física en 5 de las 6 arquitecturas** (`A2: 12.99 vs. 13.60`, `A3: 13.10 vs. 13.40`, `A4: 12.94 vs. 13.63`, `A9: 12.96 vs. 13.82`, `A10: 13.28 vs. 13.95 mrad`).
+  - **Frontera de Pareto física definitiva (con datos reales a 1 kHz):**
+    - **`A4` (`11.54 KB`, 2 capas, `14.09 µs` RTL @ 100 MHz):** #1 en RMSE articular global (**`12.94 mrad`**, `+0.53 mrad ≈ 0.03°` vs. Tradicional `12.41 mrad`) y mejor `P95 EE` (`11.46 mm`).
+    - **`A9` (`22.30 KB`, ResMLP, `19.94 µs` RTL):** #1 en precisión cartesiana 3D (**`7.26 mm`**, solo **`+0.13 mm`** vs. Tradicional `7.13 mm`), `12.96 mrad` articular.
+    - **`A2` (`4.83 KB`, `5.44 µs` RTL) y `A1` (`2.61 KB`, `3.20 µs` RTL):** `12.99` y `13.16 mrad` (`7.43` y `7.48 mm`), ambas superando a **`A10` (`108.18 KB`, `13.28 mrad`, `7.54 mm`)** con **`22.4×` a `41.4×` menos BRAM**.
+- **Hallazgo experimental de determinismo en tiempo real (CPU Linux vs. FPGA):**
+  - En ensayos previos con la NUC en `powersave` y `nn_udp_server` bajo `SCHED_OTHER`, se midió una caída de `3.7×` en velocidad de inferencia (`4.5 → 17.0 µs` en `A9`) y un bloqueo del planificador del SO de **`11 ms`** (`steps 113435–113445`) que disparó el Watchdog por timeouts UDP pese a que la red tenía error `< 0.24 Nm`.
+  - Al fijar el gobernador en `performance` y priorizar `nn_udp_server` con `sudo chrt -f 50` (`SCHED_FIFO`), **`A9`** redujo su RTT a **`31.1 µs` media / `69.8 µs` P99 / `92.9 µs` máx (`100.000 %` CRC)** y **`A10`** completó con `0` paquetes fallidos (`193.6 µs` máx). Este resultado aporta evidencia experimental directa en favor del determinismo hardware (`0 µs` de jitter) de la FPGA DE25-Nano.
+- **Paquete documental y gráfico consolidado para `TT2.tex` ([`ml_qat/lab_benchmarks_s999_int8_v3/`](ml_qat/lab_benchmarks_s999_int8_v3/)):**
+  - Script reproducible [`ml_qat/generate_int8_v3_report_and_plots.py`](ml_qat/generate_int8_v3_report_and_plots.py).
+  - Síntesis completa con hallazgos, fichas individuales y tablas LaTeX `booktabs` listas para `TT2.tex`: [`RESUMEN_EXPERIMENTAL_ETAPA_6_TT2.md`](ml_qat/lab_benchmarks_s999_int8_v3/RESUMEN_EXPERIMENTAL_ETAPA_6_TT2.md).
+  - Tablas maestras: [`benchmark_summary.csv`](ml_qat/lab_benchmarks_s999_int8_v3/benchmark_summary.csv), [`benchmark_summary.md`](ml_qat/lab_benchmarks_s999_int8_v3/benchmark_summary.md), [`master_comparison_oe1_oe2_int8v3.csv`](ml_qat/lab_benchmarks_s999_int8_v3/master_comparison_oe1_oe2_int8v3.csv) y respaldos ligeros en [`lab_stats/`](ml_qat/lab_benchmarks_s999_int8_v3/lab_stats/).
+  - 38 figuras de alta resolución (200 DPI): 2 maestras consolidadas ([`comparativa_maestra_oe1_fp32_int8v3.png`](ml_qat/lab_benchmarks_s999_int8_v3/comparativa_maestra_oe1_fp32_int8v3.png), [`comparativa_juntas_y_determinismo_v3.png`](ml_qat/lab_benchmarks_s999_int8_v3/comparativa_juntas_y_determinismo_v3.png)), 6 superpuestas `INT8 v3` y 30 individuales en [`individual/`](ml_qat/lab_benchmarks_s999_int8_v3/individual/).
+
+---
+
 ## Próximas Etapas Pendientes
-- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v2 (`A1, A2, A3, A4` y contraste `A9/A10`, usando [`fpga/generated_real_v2/`](fpga/generated_real_v2/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL`.
+- [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v3 (`A1, A2, A3, A4, A9, A10`, usando [`fpga/generated_real_v3/`](fpga/generated_real_v3/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL` (OE3–OE5).
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.
