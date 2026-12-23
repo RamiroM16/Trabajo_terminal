@@ -158,29 +158,40 @@ MPLCONFIGDIR=/tmp/mpl franka_fpga_ws/.venv/bin/python franka_fpga_ws/ml_qat/eval
 
 ---
 
-## 6. Sesión de Segundo y Tercer Nivel de Precisión en Laboratorio (`INT6` e `INT4`, v3 con holgura `2.5×`)
+## 6. Sesión Final de Laboratorio — Plan Ordenado Completo (Nivel 1 + `INT6` + `INT4` + Opcional `INT8 A4/A2`)
 
-Cumple directamente con el estudio multinivel de OE3/OE4/OE5 (**`FP32` vs. `INT8` vs. `INT6` vs. `INT4`**, `0 LSB` en Verilator y C++).
+Cumple al **100 %** el estudio multinivel y energético de OE1–OE5 (**Tradicional Completo `libfranka::Model` vs. `FP32` vs. `INT8` vs. `INT6` vs. `INT4`**, `0 LSB` en Verilator y C++). Sigue los pasos **en este orden exacto** para no olvidar nada y aprovechar al máximo el tiempo en el laboratorio.
 
 ### Paso 6.0 — Preparación obligatoria en la NUC (Determinismo RT — hallazgo Etapa 6f)
-1. Actualizar repositorio y recompilar **todos** los binarios (incluye soporte nativo `--mode int6` y `--mode int4`):
+1. Actualizar repositorio y recompilar **todos** los binarios (incluye soporte nativo `--mode int6`, `--mode int4` y `energy_microbench` enlazado con `libfranka::Model`):
 ```bash
 git pull origin analyze_current_project
 cd franka_fpga_ws/cpp_libfranka/build
 cmake .. && make -j$(nproc)
 ./test_offline_logic
 ```
+*(Verifica que CMake imprima `compilando panda_controller y energy_microbench (con modelo dinamico real)`.)*
+
 2. **Fijar gobernador de CPU en `performance`** (evita el *throttling* `powersave` y el bloqueo de `11 ms` detectado en Etapa 6f):
 ```bash
 echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
 ```
-3. **Verificación rápida del enlace antes de mover el brazo:**
-   - **CRÍTICO:** `--mode`, `--arch-dir` y `--scaler` **SIEMPRE deben corresponder a la misma carpeta y precisión** (`generated_real_v3_int6` con `--mode int6`, y `generated_real_v3_int4` con `--mode int4`), ya que `input_scaler.txt` lleva el factor `k = q_max / r` (`q_max = 31` en INT6, `q_max = 7` en INT4).
+3. **Regla crítica de consistencia:** `--mode`, `--arch-dir` y `--scaler` **SIEMPRE deben corresponder a la misma carpeta y precisión** (`generated_real_v3` con `--mode int8`, `generated_real_v3_int6` con `--mode int6`, y `generated_real_v3_int4` con `--mode int4`), ya que `input_scaler.txt` lleva el factor `k = q_max / r` (`q_max = 127 / 31 / 7`).
 
 ---
 
-### Paso 6.1 — Corridas Físicas `INT6` (`W6/A6/X6`, `0.0000 %` saturación en `s999`, `0` pasos `> 2.5 Nm`)
-**Prioridad recomendada:** primero **`A4`** y **`A1`** (frontera de Pareto INT6: `8.92 KB` y `2.04 KB`), luego **`A9, A2, A3, A10`**.
+### Paso 6.1 — [PRIORIDAD 1] Micro-Benchmark Energético Nivel 1 (~90 s, SIN mover el brazo)
+Con el Panda encendido y FCI accesible en `172.16.0.2` (**solo lectura `loadModel() + readOnce()`, cero movimiento del brazo**), corre el script unificado que fija `performance` y mide bajo la **misma $P_{\text{idle}}$ en Intel RAPL** el costo real completo del **Control Tradicional (`model.mass + model.coriolis + PD`)** frente a **`FP32`, `INT8`, `INT6` e `INT4`** en las 6 arquitecturas:
+```bash
+sudo bash ../run_lab_energy_sweep.sh 172.16.0.2
+```
+- **Salida generada:** `lab_energy_nivel1_completo.csv` y `lab_cpu_microbench_v3_full.csv`.
+- **Verificación rápida:** confirma que en pantalla aparezca `[libfranka] Modelo dinamico real cargado` y `RAPL` con valores en `W` y `uJ` (no `RAPL=N/A`).
+
+---
+
+### Paso 6.2 — [PRIORIDAD 2] Corridas Físicas `INT6` (`W6/A6/X6`, `0.0000 %` saturación en `s999`, ~25 min)
+**Orden recomendado:** primero **`A4`** y **`A1`** (frontera de Pareto INT6: `8.92 KB` y `2.04 KB`), luego **`A9`, `A2`, `A3`, `A10`**.
 
 Para cada arquitectura `A` (`A4`, `A1`, `A9`, `A2`, `A3`, `A10`):
 
@@ -207,8 +218,8 @@ sudo chrt -f 50 ./nn_udp_server --mode int6 --arch-dir ../../fpga/generated_real
 
 ---
 
-### Paso 6.2 — Corridas Físicas `INT4` (`W4/A4/X4`, codo de degradación en 4 bits)
-> **Nota de seguridad (verificado offline sobre `s999`):** en `INT4` (`q_max = 7`, sólo 15 niveles por canal), **`A4` (`6.29 KB`)** es la más precisa (`0.352 Nm`, sólo 3 pasos rozan `2.63 Nm`), mientras que `A1` y `A9` exceden `2.5 Nm` en 32–134 pasos y probablemente dispararán el Watchdog en autónomo (lo cual también es evidencia válida y segura del límite físico de 4 bits). **Corre SIEMPRE `SHADOW` primero y empieza por `A4`.**
+### Paso 6.3 — [PRIORIDAD 2] Corridas Físicas `INT4` (`W4/A4/X4`, codo de degradación en 4 bits, ~8 min)
+> **Nota de seguridad (verificado offline sobre `s999`):** en `INT4` (`q_max = 7`, sólo 15 niveles por canal), **`A4` (`6.29 KB`)** es la más precisa (`0.352 Nm`, sólo 3 pasos rozan `2.63 Nm`), mientras que `A1` y `A9` exceden `2.5 Nm` en 32–134 pasos y probablemente dispararán el Watchdog en autónomo (lo cual es evidencia experimental directa y segura del umbral físico de quiebre de 4 bits). **Corre SIEMPRE `SHADOW` primero y empieza por `A4`.**
 
 **Terminal 1 (Servidor UDP RT en modo `int4`):**
 ```bash
@@ -225,20 +236,30 @@ sudo chrt -f 50 ./nn_udp_server --mode int4 --arch-dir ../../fpga/generated_real
   --scaler ../../fpga/generated_real_v3_int4/A4/input_scaler.txt \
   --out bench_int4_cpu_A4_s999_v3.csv
 ```
-*(Si `A4` completa sin Watchdog o con rescate limpio, puedes repetir con `A9` y `A1` para documentar experimentalmente el umbral de fallo de 4 bits frente a la estabilidad total de 6 y 8 bits.)*
+*(Si `A4` completa sin Watchdog o con rescate limpio, repite con `A9` y `A1` para documentar experimentalmente el límite de 4 bits frente a la estabilidad total de 6 y 8 bits.)*
 
 ---
 
-### Paso 6.3 — Micro-Benchmark Energético Nivel 1 (Control Tradicional COMPLETO `libfranka::Model` vs. `FP32` vs. `INT8` vs. `INT6` vs. `INT4`, ~90 s sin mover el brazo)
-Con el Panda encendido y FCI accesible en `172.16.0.2` (**solo lectura `loadModel() + readOnce()`, cero movimiento del brazo**), corre el script unificado que fija el gobernador en `performance` y mide bajo la **misma $P_{\text{idle}}$ en Intel RAPL** el costo real completo del controlador tradicional (`model.mass + model.coriolis + PD`) frente a los 4 niveles neuronales en las 6 arquitecturas:
-```bash
-sudo bash ../run_lab_energy_sweep.sh 172.16.0.2
-```
-Esto genera automáticamente `lab_energy_nivel1_completo.csv` (tabla maestra con `µs/inf`, `µJ/inf`, `%` ahorro energético vs. Tradicional completo y vs. `FP32`, y aceleración `×`).
+### Paso 6.4 — [OPCIONAL SI SOBRAN ~8 MIN] Limpieza de Latencia en `INT8 v3` (`A4` y `A2` únicamente)
+No hace falta repetir `Tradicional`, `FP32` ni `INT8 A1/A3/A9/A10`. Solo **`INT8 v3 A4` y `A2`** corrieron antes de fijar `performance` (tuvieron `lat_max ~400 µs` y `1` paquete perdido de `168,588`). Si te sobran 8 minutos, repítelas con `performance + chrt -f 50` para dejar toda la tabla `INT8 v3` con `CRC = 100.000 %` y latencias `< 120 µs`:
 
-### Paso 6.4 — Qué archivos respaldar al terminar la sesión
-Copia a `franka_fpga_ws/data/` (o memoria USB) todos los nuevos:
-- `bench_int6_cpu_*_s999_v3.csv` + `.stats.json`
-- `bench_int4_cpu_*_s999_v3.csv` + `.stats.json` (y `shadow_int4_*.csv`)
-- `nn_server_runs.csv` + `nn_server_int6_*.stats.json` + `nn_server_int4_*.stats.json`
-- `lab_energy_nivel1_completo.csv` y `lab_cpu_microbench_v3_full.csv`
+**Para `A4` (y luego repetir cambiando `A4` por `A2`):**
+```bash
+# Terminal 1:
+sudo chrt -f 50 ./nn_udp_server --mode int8 --arch-dir ../../fpga/generated_real_v3/A4 --port 5005
+
+# Terminal 2:
+./panda_controller 172.16.0.2 FPGA_CONTROL --duration 120 --seed 999 --fpga-ip 127.0.0.1 \
+  --scaler ../../fpga/generated_real_v3/A4/input_scaler.txt \
+  --out bench_int8_cpu_A4_s999_v3_perf.csv
+```
+
+---
+
+### Paso 6.5 — Checklist Final de Archivos a Respaldar antes de Salir del Laboratorio
+Verifica que llevas contigo (en USB o en `franka_fpga_ws/data/`):
+- [ ] `lab_energy_nivel1_completo.csv` y `lab_cpu_microbench_v3_full.csv` (Paso 6.1 — **¡la más importante para la comparativa energética contra Tradicional!**)
+- [ ] `bench_int6_cpu_{A1,A2,A3,A4,A9,A10}_s999_v3.csv` + sus `.stats.json` (Paso 6.2)
+- [ ] `shadow_int4_*.csv` y `bench_int4_cpu_*_s999_v3.csv` + sus `.stats.json` (Paso 6.3)
+- [ ] `nn_server_runs.csv` + todos los `nn_server_int6_*.stats.json` y `nn_server_int4_*.stats.json`
+- [ ] *(Si corriste el Paso 6.4)* `bench_int8_cpu_{A4,A2}_s999_v3_perf.csv` + `.stats.json` + sus `nn_server_int8_*.stats.json`
