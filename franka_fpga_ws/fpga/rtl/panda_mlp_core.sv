@@ -12,6 +12,9 @@
 
 `timescale 1ns/1ps
 `include "arch_params.svh"
+`ifndef ARCH_ACT_MAX
+`define ARCH_ACT_MAX 255
+`endif
 
 module panda_mlp_core (
     input  logic               clk,
@@ -69,6 +72,7 @@ module panda_mlp_core (
         .M0_VAL         (L1_M0),
         .SHIFT_VAL      (L1_SHIFT),
         .HAS_SKIP       (1'b0),
+        .ACT_MAX        (`ARCH_ACT_MAX),
         .W_MEM_FILE     (`L1_W_FILE),
         .B_MEM_FILE     (`L1_B_FILE)
     ) u_layer1 (
@@ -97,6 +101,7 @@ module panda_mlp_core (
                 .HAS_SKIP       (1'b1),
                 .M0_SKIP        (L2_M0_SKIP),
                 .SHIFT_SKIP     (L2_SHIFT_SKIP),
+                .ACT_MAX        (`ARCH_ACT_MAX),
                 .W_MEM_FILE     (`L2_W_FILE),
                 .B_MEM_FILE     (`L2_B_FILE)
             ) u_layer2 (
@@ -120,6 +125,7 @@ module panda_mlp_core (
                 .M0_VAL         (L2_M0),
                 .SHIFT_VAL      (L2_SHIFT),
                 .HAS_SKIP       (1'b0),
+                .ACT_MAX        (`ARCH_ACT_MAX),
                 .W_MEM_FILE     (`L2_W_FILE),
                 .B_MEM_FILE     (`L2_B_FILE)
             ) u_layer2 (
@@ -148,6 +154,7 @@ module panda_mlp_core (
                 .M0_VAL         (L3_M0),
                 .SHIFT_VAL      (L3_SHIFT),
                 .HAS_SKIP       (1'b0),
+                .ACT_MAX        (`ARCH_ACT_MAX),
                 .W_MEM_FILE     (`L3_W_FILE),
                 .B_MEM_FILE     (`L3_B_FILE)
             ) u_layer3 (
@@ -179,6 +186,7 @@ module panda_mlp_core (
                 .M0_VAL         (L4_M0),
                 .SHIFT_VAL      (L4_SHIFT),
                 .HAS_SKIP       (1'b0),
+                .ACT_MAX        (`ARCH_ACT_MAX),
                 .W_MEM_FILE     (`L4_W_FILE),
                 .B_MEM_FILE     (`L4_B_FILE)
             ) u_layer4 (
@@ -210,6 +218,7 @@ module panda_mlp_core (
                 .M0_VAL         (L5_M0),
                 .SHIFT_VAL      (L5_SHIFT),
                 .HAS_SKIP       (1'b0),
+                .ACT_MAX        (`ARCH_ACT_MAX),
                 .W_MEM_FILE     (`L5_W_FILE),
                 .B_MEM_FILE     (`L5_B_FILE)
             ) u_layer5 (

@@ -42,9 +42,11 @@ inline uint8_t compute_crc8(const uint8_t* data, std::size_t len) noexcept {
 }
 
 // Constantes precalculadas offline (solo sobre train) para cuantizar las 35 entradas en O(35)
+// Soporta precisión paramétrica q_max: 127 (INT8), 31 (INT6), 7 (INT4).
 struct OfflineInputScaler {
   Vec35 mu{};
-  Vec35 k{};  // k_i = 127.0 / r_i (pre-fusionado offline, cero recálculo en inferencia)
+  Vec35 k{};  // k_i = q_max / r_i (pre-fusionado offline, cero recálculo en inferencia)
+  int q_max = 127;
 
   void quantize_to_int8(
       const Vec7& q,
@@ -53,9 +55,10 @@ struct OfflineInputScaler {
       const Vec7& de,
       const Vec7& ddq_d,
       std::array<int8_t, 35>& out_q) const noexcept {
+    const double lim = static_cast<double>(q_max);
     auto quant_one = [&](std::size_t idx, double val) noexcept -> int8_t {
       const double scaled = std::round((val - mu[idx]) * k[idx]);
-      return static_cast<int8_t>(std::clamp(scaled, -127.0, 127.0));
+      return static_cast<int8_t>(std::clamp(scaled, -lim, lim));
     };
     for (std::size_t j = 0; j < 7; ++j) {
       out_q[0 + j] = quant_one(0 + j, q[j]);

@@ -15,12 +15,18 @@ class InputQuantizer:
     Normaliza cada variable i por su percentil 99.9% de |x_i - mu_i| calculado
     EXCLUSIVAMENTE en train:
         z_i = (x_i - mu_i) / r_i   (en ~[-1, +1] para todas las 35 variables)
-        q_i = clip(round((x_i - mu_i) * k_i), -127, 127),  con k_i = 127.0 / r_i
+        q_i = clip(round((x_i - mu_i) * k_i), -q_max, q_max),  con k_i = q_max / r_i
+    Soporta precisión paramétrica `input_bits` (8 -> q_max=127, 6 -> q_max=31, 4 -> q_max=7).
     """
 
-    mu: np.ndarray   # (35,) float64
-    r: np.ndarray    # (35,) float64 (P99.9 de |x_i - mu_i|)
-    k: np.ndarray    # (35,) float64 (= 127.0 / r)
+    mu: np.ndarray        # (35,) float64
+    r: np.ndarray         # (35,) float64 (P99.9 de |x_i - mu_i| con headroom)
+    k: np.ndarray         # (35,) float64 (= q_max / r)
+    input_bits: int = 8   # 8 (INT8), 6 (INT6) o 4 (INT4)
+
+    @property
+    def q_max(self) -> int:
+        return (1 << (int(self.input_bits) - 1)) - 1
 
     @classmethod
     def fit(
@@ -30,13 +36,15 @@ class InputQuantizer:
         error_headroom: float = 2.5,
         vel_headroom: float = 1.3,
         acc_headroom: float = 1.6,
+        input_bits: int = 8,
     ) -> "InputQuantizer":
         """Ajusta cuantizador offline con margen de holgura (headroom) en canales dinámicos
-        para evitar saturación de entrada int8 [-127, +127] ante transitorios en lazo cerrado
+        para evitar saturación de entrada [-q_max, +q_max] ante transitorios en lazo cerrado
         en trayectorias inéditas (hallazgo físico Etapa 6d en J7).
 
         Orden de los 35 canales: q[0:7], dq[7:14], e[14:21], de[21:28], ddq_d[28:35].
         """
+        q_max = (1 << (int(input_bits) - 1)) - 1
         X64 = np.asarray(X_train, dtype=np.float64)
         mu = np.mean(X64, axis=0)
         r = np.percentile(np.abs(X64 - mu), percentile, axis=0)
@@ -45,25 +53,27 @@ class InputQuantizer:
             r[7:14] *= float(vel_headroom)
             r[14:28] *= float(error_headroom)
             r[28:35] *= float(acc_headroom)
-        k = 127.0 / r
-        return cls(mu=mu, r=r, k=k)
+        k = float(q_max) / r
+        return cls(mu=mu, r=r, k=k, input_bits=int(input_bits))
 
     def normalize_float32(self, X: np.ndarray) -> np.ndarray:
         """Normaliza a espacio z in ~[-1, 1] para entrenamiento FP32 / QAT."""
         return ((X - self.mu) / self.r).astype(np.float32)
 
     def quantize_int8(self, X: np.ndarray) -> np.ndarray:
-        """Cuantización exacta idéntica al bucle de 1 kHz en C++ (PC -> FPGA)."""
-        return np.clip(np.round((X - self.mu) * self.k), -127, 127).astype(np.int8)
+        """Cuantización entera en contenedor int8 [-q_max, +q_max] idéntica al bucle 1 kHz C++."""
+        qm = self.q_max
+        return np.clip(np.round((X - self.mu) * self.k), -qm, qm).astype(np.int8)
 
     def save_npz(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(path, mu=self.mu, r=self.r, k=self.k)
+        np.savez(path, mu=self.mu, r=self.r, k=self.k, input_bits=np.array(self.input_bits, dtype=np.int32))
 
     @classmethod
     def load_npz(cls, path: Path) -> "InputQuantizer":
         d = np.load(path)
-        return cls(mu=d["mu"], r=d["r"], k=d["k"])
+        in_bits = int(d["input_bits"]) if "input_bits" in d else 8
+        return cls(mu=d["mu"], r=d["r"], k=d["k"], input_bits=in_bits)
 
 
 def load_split_dataset(npz_path: Path) -> Dict[str, np.ndarray]:

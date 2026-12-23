@@ -64,25 +64,30 @@ def arshift_round_int64(val: np.ndarray, shift_n: int) -> np.ndarray:
 
 
 class SymmetricInputQuant(nn.Module):
-    """Simula la cuantización de entrada int8 fija realizada por la PC (S_in=1/127, Z=0)."""
+    """Simula la cuantización de entrada simétrica entera (INT8/INT6/INT4, Z=0)."""
 
-    def __init__(self, scale: float = S_IN_FIXED):
+    def __init__(self, scale: Optional[float] = None, input_bits: int = 8):
         super().__init__()
-        self.register_buffer("scale", torch.tensor(float(scale), dtype=torch.float32))
+        self.input_bits = int(input_bits)
+        self.q_max = float((1 << (self.input_bits - 1)) - 1)
+        s_val = (1.0 / self.q_max) if scale is None else float(scale)
+        self.register_buffer("scale", torch.tensor(s_val, dtype=torch.float32))
         self.qat_enabled = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if not self.qat_enabled:
             return x
-        q = ste_round(x / self.scale).clamp(-127.0, 127.0)
+        q = ste_round(x / self.scale).clamp(-self.q_max, self.q_max)
         return q * self.scale
 
 
 class Uint8ReLUQuant(nn.Module):
-    """ReLU + cuantización estática uint8 [0, 255] con zero_point = 0 y escala entrenable."""
+    """ReLU + cuantización estática sin signo [0, 2^act_bits - 1] con zero_point = 0 y escala entrenable."""
 
-    def __init__(self, init_scale: float = 0.02):
+    def __init__(self, init_scale: float = 0.02, act_bits: int = 8):
         super().__init__()
+        self.act_bits = int(act_bits)
+        self.q_max = float((1 << self.act_bits) - 1)
         self.log_scale = nn.Parameter(torch.tensor(math.log(init_scale), dtype=torch.float32))
         self.qat_enabled = False
 
@@ -92,7 +97,7 @@ class Uint8ReLUQuant(nn.Module):
 
     @torch.no_grad()
     def set_scale_from_max(self, max_val: float) -> None:
-        s = max(float(max_val) / 255.0, 1e-5)
+        s = max(float(max_val) / self.q_max, 1e-5)
         self.log_scale.fill_(math.log(s))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -100,31 +105,33 @@ class Uint8ReLUQuant(nn.Module):
         if not self.qat_enabled:
             return y
         s = self.scale
-        q = ste_round(y / s).clamp(0.0, 255.0)
+        q = ste_round(y / s).clamp(0.0, self.q_max)
         return q * s
 
 
 class QATLinear(nn.Module):
-    """Capa lineal con cuantización simétrica int8 en pesos y sesgo cuantizado int32."""
+    """Capa lineal con cuantización simétrica en pesos (INT8/INT6/INT4) y sesgo cuantizado int32."""
 
-    def __init__(self, in_features: int, out_features: int):
+    def __init__(self, in_features: int, out_features: int, weight_bits: int = 8):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
+        self.weight_bits = int(weight_bits)
+        self.w_max = float((1 << (self.weight_bits - 1)) - 1)
         self.weight = nn.Parameter(torch.empty(out_features, in_features))
         self.bias = nn.Parameter(torch.zeros(out_features))
         nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
         self.qat_enabled = False
 
     def get_weight_scale(self) -> torch.Tensor:
-        return self.weight.detach().abs().max().clamp(min=1e-7) / 127.0
+        return self.weight.detach().abs().max().clamp(min=1e-7) / self.w_max
 
     def forward(self, x: torch.Tensor, in_scale: torch.Tensor) -> torch.Tensor:
         if not self.qat_enabled:
             return F.linear(x, self.weight, self.bias)
 
         s_w = self.get_weight_scale()
-        w_q = ste_round(self.weight / s_w).clamp(-127.0, 127.0) * s_w
+        w_q = ste_round(self.weight / s_w).clamp(-self.w_max, self.w_max) * s_w
         s_b = (in_scale * s_w).detach().clamp(min=1e-12)
         b_q = ste_round(self.bias / s_b).clamp(-2147483647.0, 2147483647.0) * s_b
         return F.linear(x, w_q, b_q)
@@ -146,25 +153,47 @@ class IntegerLayerSpec:
 
 
 class IntegerOnlyModel:
-    """Motor de inferencia 100% entero (bit-exacto respecto al futuro RTL en DE25-Nano).
+    """Motor de inferencia 100% entero (bit-exacto respecto a C++ y RTL SystemVerilog).
 
-    Recibe q_in (N, 35) int8 y devuelve q_out (N, 7) int16 usando exclusivamente
-    int8, uint8, int32, int64 (productos intermedios) y corrimientos de bits.
+    Recibe q_in (N, 35) en [-q_in_max, +q_in_max] (almacenado en int8) y devuelve
+    q_out (N, 7) int16 usando exclusivamente enteros y corrimientos de bits.
+    Soporta precisión paramétrica: INT8 (8/8/8), INT6 (6/6/6), INT4 (4/4/4).
     """
 
-    def __init__(self, arch_id: str, layers: List[IntegerLayerSpec], s_out: float = S_OUT_FIXED):
+    def __init__(
+        self,
+        arch_id: str,
+        layers: List[IntegerLayerSpec],
+        s_out: float = S_OUT_FIXED,
+        weight_bits: int = 8,
+        act_bits: int = 8,
+        input_bits: int = 8,
+    ):
         self.arch_id = arch_id
         self.layers = layers
         self.s_out = float(s_out)
+        self.weight_bits = int(weight_bits)
+        self.act_bits = int(act_bits)
+        self.input_bits = int(input_bits)
+
+    @property
+    def q_in_max(self) -> int:
+        return (1 << (self.input_bits - 1)) - 1
+
+    @property
+    def act_max(self) -> int:
+        return (1 << self.act_bits) - 1
 
     def forward_int16(self, q_in: np.ndarray) -> np.ndarray:
-        """Inferencia pura en enteros: int8 (N, 35) -> int16 (N, 7)."""
+        """Inferencia pura en enteros: (N, 35) int8 -> (N, 7) int16."""
         single = q_in.ndim == 1
-        x = np.atleast_2d(q_in).astype(np.int64)  # valores exactos de int8 [-127, 127]
+        qm_in = self.q_in_max
+        a_max = self.act_max
+        x = np.clip(np.atleast_2d(q_in).astype(np.int64), -qm_in, qm_in)
         h_prev: Optional[np.ndarray] = None
 
         for layer in self.layers:
-            W = layer.W_int8.astype(np.int64)     # (out, in)
+            W = layer.W_int8.astype(np.int64)     # (out, in) valores en [-w_max, +w_max]
             b = layer.b_int32.astype(np.int64)    # (out,)
             # MAC exacto en int32 (emulado en int64 sin pérdida)
             acc = x @ W.T + b[None, :]
@@ -176,7 +205,7 @@ class IntegerOnlyModel:
                 q_out = np.clip(q_out, -32767, 32767).astype(np.int16)
                 return q_out[0] if single else q_out
 
-            # Capa oculta: ReLU entero antes de re-escalar a uint8 [0, 255]
+            # Capa oculta: ReLU entero antes de re-escalar a [0, 2^act_bits - 1]
             acc_relu = np.maximum(acc, 0)
             y_scaled = arshift_round_int64(acc_relu * np.int64(layer.M0), layer.shift_n)
 
@@ -187,7 +216,7 @@ class IntegerOnlyModel:
                 )
                 y_scaled = y_scaled + skip_scaled
 
-            x = np.clip(y_scaled, 0, 255).astype(np.int64)
+            x = np.clip(y_scaled, 0, a_max).astype(np.int64)
             h_prev = x
 
         raise RuntimeError("La red no tiene capa de salida marcada.")
@@ -198,21 +227,35 @@ class IntegerOnlyModel:
         return q_out.astype(np.float64) * self.s_out
 
     def memory_breakdown_bytes(self) -> Dict[str, int]:
-        """Desglose exacto de memoria en BRAM: pesos int8 + sesgos int32 + constantes."""
-        w_bytes = sum(int(l.W_int8.size) for l in self.layers)
+        """Desglose exacto de memoria: pesos empaquetados a `weight_bits` + sesgos int32 + constantes."""
+        n_weights = sum(int(l.W_int8.size) for l in self.layers)
+        w_packed_bytes = int(math.ceil(n_weights * self.weight_bits / 8.0))
         b_bytes = sum(int(l.b_int32.size) * 4 for l in self.layers)
         meta_bytes = len(self.layers) * 8  # M0 + shift_n por capa
         return {
-            "weights_int8_bytes": w_bytes,
+            "weight_bits": self.weight_bits,
+            "act_bits": self.act_bits,
+            "input_bits": self.input_bits,
+            "weights_count": n_weights,
+            "weights_int8_bytes": n_weights,
+            "weights_packed_bytes": w_packed_bytes,
             "biases_int32_bytes": b_bytes,
             "scale_meta_bytes": meta_bytes,
-            "total_bram_bytes": w_bytes + b_bytes + meta_bytes,
+            "total_bram_bytes": w_packed_bytes + b_bytes + meta_bytes,
+            "total_container_bytes": n_weights + b_bytes + meta_bytes,
         }
 
     def save_npz(self, path: Path) -> None:
         """Guarda todos los parámetros enteros exactos para carga o exportación HDL."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"arch_id": np.array(self.arch_id), "s_out": np.array(self.s_out), "n_layers": np.array(len(self.layers))}
+        payload = {
+            "arch_id": np.array(self.arch_id),
+            "s_out": np.array(self.s_out),
+            "n_layers": np.array(len(self.layers)),
+            "weight_bits": np.array(self.weight_bits, dtype=np.int32),
+            "act_bits": np.array(self.act_bits, dtype=np.int32),
+            "input_bits": np.array(self.input_bits, dtype=np.int32),
+        }
         for idx, l in enumerate(self.layers):
             payload[f"L{idx}_name"] = np.array(l.name)
             payload[f"L{idx}_W"] = l.W_int8
@@ -229,6 +272,9 @@ class IntegerOnlyModel:
     def load_npz(cls, path: Path) -> "IntegerOnlyModel":
         d = np.load(path, allow_pickle=False)
         n_layers = int(d["n_layers"])
+        w_bits = int(d["weight_bits"]) if "weight_bits" in d else 8
+        a_bits = int(d["act_bits"]) if "act_bits" in d else 8
+        in_bits = int(d["input_bits"]) if "input_bits" in d else 8
         layers = []
         for idx in range(n_layers):
             layers.append(
@@ -244,4 +290,11 @@ class IntegerOnlyModel:
                     shift_skip=int(d[f"L{idx}_shift_skip"]),
                 )
             )
-        return cls(arch_id=str(d["arch_id"]), layers=layers, s_out=float(d["s_out"]))
+        return cls(
+            arch_id=str(d["arch_id"]),
+            layers=layers,
+            s_out=float(d["s_out"]),
+            weight_bits=w_bits,
+            act_bits=a_bits,
+            input_bits=in_bits,
+        )

@@ -39,11 +39,11 @@ void sig_handler(int /*s*/) {
 
 void print_usage(const char* prog) {
   std::cout
-      << "Uso: " << prog << " --mode <int8|fp32> --arch-dir <carpeta> [opciones]\n"
-      << "  --mode <int8|fp32>   int8: emulador bit-exacto FPGA (38B/17B)\n"
-      << "                       fp32: ANN punto flotante pura OE2 (143B/31B)\n"
+      << "Uso: " << prog << " --mode <int8|int6|int4|fp32> --arch-dir <carpeta> [opciones]\n"
+      << "  --mode <int8|int6|int4|fp32>  int8/int6/int4: motor entero bit-exacto 0 LSB (38B/17B)\n"
+      << "                                fp32: ANN punto flotante pura OE2 (143B/31B)\n"
       << "  --arch-dir <dir>     Carpeta con .mem/arch_params.svh/fp32_model.bin\n"
-      << "                       (ej. ../../fpga/generated_real_v2/A4)\n"
+      << "                       (ej. ../../fpga/generated_real_v3_int6/A4)\n"
       << "  --port <puerto>      Puerto UDP de escucha (default: 5005)\n"
       << "  --stats-json <path>  Archivo JSON de metricas CPU/RAM/hilos/FLOPs al salir\n"
       << "  --self-test          Ejecuta verificacion contra vectores dorados y sale\n";
@@ -76,7 +76,8 @@ int main(int argc, char** argv) {
     }
   }
 
-  if ((mode != "int8" && mode != "fp32") || arch_dir.empty()) {
+  const bool is_int_mode = (mode == "int8" || mode == "int6" || mode == "int4");
+  if ((!is_int_mode && mode != "fp32") || arch_dir.empty()) {
     print_usage(argv[0]);
     return 1;
   }
@@ -85,15 +86,16 @@ int main(int argc, char** argv) {
   panda_nn::Fp32PureEngine fp32_eng;
   std::string err;
 
-  if (mode == "int8") {
+  if (is_int_mode) {
     if (!int8_eng.load_from_dir(arch_dir, &err)) {
-      std::cerr << "[ERROR] Carga INT8 fallo: " << err << "\n";
+      std::cerr << "[ERROR] Carga entera fallo: " << err << "\n";
       return 1;
     }
     int n_vec = 0, max_err = 0;
     const bool ok = int8_eng.self_test(arch_dir, n_vec, max_err);
-    std::cout << "[SELF-TEST INT8] " << arch_dir << " | vectores=" << n_vec
-              << " (" << (n_vec * 7) << " salidas) | MaxErr=" << max_err
+    std::cout << "[SELF-TEST INT" << int8_eng.weight_bits() << " (W" << int8_eng.weight_bits()
+              << "/A" << int8_eng.act_bits() << "/X" << int8_eng.input_bits() << ")] " << arch_dir
+              << " | vectores=" << n_vec << " (" << (n_vec * 7) << " salidas) | MaxErr=" << max_err
               << " LSB | " << (ok ? "PASS_0_LSB" : "FAIL") << "\n";
     if (!ok) return 1;
   } else {
@@ -166,7 +168,7 @@ int main(int argc, char** argv) {
         reinterpret_cast<sockaddr*>(&cli), &cli_len);
     if (n <= 0) continue;
 
-    if (mode == "int8") {
+    if (is_int_mode) {
       if (n != static_cast<ssize_t>(panda_ctrl::kTxPacketBytes) ||
           rx_buf[0] != panda_ctrl::kFrameHeader0 ||
           rx_buf[1] != panda_ctrl::kFrameHeader1 ||

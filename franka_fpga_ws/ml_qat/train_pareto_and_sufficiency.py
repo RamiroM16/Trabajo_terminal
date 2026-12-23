@@ -78,13 +78,18 @@ def train_single_architecture(
     batch_size: int = 2048,
     seed: int = 42,
     error_headroom: float = 2.5,
+    weight_bits: int = 8,
+    act_bits: int = 8,
+    input_bits: int = 8,
 ) -> Dict:
     """Entrena una arquitectura en 2 etapas (FP32 -> QAT Integer-Only) y la exporta."""
     set_seed(seed)
     t0 = time.perf_counter()
 
     # Escalado ajustado EXCLUSIVAMENTE sobre train (cero data leakage) con holgura anti-saturación
-    in_quant = InputQuantizer.fit(X_train_raw, percentile=99.9, error_headroom=error_headroom)
+    in_quant = InputQuantizer.fit(
+        X_train_raw, percentile=99.9, error_headroom=error_headroom, input_bits=input_bits
+    )
     X_tr = in_quant.normalize_float32(X_train_raw)
     X_va = in_quant.normalize_float32(X_val_raw)
     X_te = in_quant.normalize_float32(X_test_raw)
@@ -107,7 +112,9 @@ def train_single_architecture(
             pred = model(X_va_t)
             return float(torch.sqrt(torch.mean((pred - Y_va_t) ** 2)).item())
 
-    model = QATControllerNet(arch_id).to(device)
+    model = QATControllerNet(
+        arch_id, weight_bits=weight_bits, act_bits=act_bits, input_bits=input_bits
+    ).to(device)
     # Learning rate y regularización adaptadas a capacidad (Pipeline v3.0, Sección 3.2)
     is_small = arch_id in ("A1", "A2", "A3", "A4")
     lr_fp32 = 3e-3 if is_small else 2e-3
@@ -187,7 +194,7 @@ def train_single_architecture(
 
     # Comparación directa PyTorch QAT (con exactamente los mismos enteros de entrada) vs IntegerOnlyModel
     with torch.no_grad():
-        x_int_as_float = (q_in_test.astype(np.float32) / 127.0)
+        x_int_as_float = (q_in_test.astype(np.float32) / float(in_quant.q_max))
         preds_qat_exact = []
         for i in range(0, len(x_int_as_float), 8192):
             xb = torch.from_numpy(x_int_as_float[i : i + 8192]).to(device)
@@ -370,9 +377,14 @@ def main():
     parser.add_argument("--batch-size", type=int, default=4096)
     parser.add_argument("--max-cl-test", type=int, default=8, help="Máximo de trayectorias Test a correr en lazo cerrado.")
     parser.add_argument("--error-headroom", type=float, default=2.5, help="Factor de holgura en canales e/de del InputQuantizer.")
+    parser.add_argument("--weight-bits", type=int, default=8, help="Ancho de bit simétrico para pesos (ej. 8=INT8, 6=INT6, 4=INT4).")
+    parser.add_argument("--act-bits", type=int, default=8, help="Ancho de bit sin signo para activaciones ocultas post-ReLU (ej. 8, 6, 4).")
+    parser.add_argument("--input-bits", type=int, default=8, help="Ancho de bit simétrico para las 35 entradas cinemáticas (ej. 8, 6, 4).")
+    parser.add_argument("--archs", nargs="+", default=None, help="Subconjunto opcional de arquitecturas (default: A1..A10).")
     parser.add_argument("--skip-sufficiency", action="store_true", help="Omitir estudio de suficiencia y entrenar solo Pareto A1-A10.")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    q_label = f"INT{args.weight_bits}"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Dispositivo de entrenamiento: {device} ({torch.cuda.get_device_name(0) if device.type == 'cuda' else 'CPU'})")
@@ -435,6 +447,9 @@ def main():
                 batch_size=args.batch_size,
                 seed=args.seed,
                 error_headroom=args.error_headroom,
+                weight_bits=args.weight_bits,
+                act_bits=args.act_bits,
+                input_bits=args.input_bits,
             )
             cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
                 "cl_rmse_mrad": float("nan"), "cl_max_err_mrad": float("nan"), "cl_collisions": 0
@@ -466,11 +481,13 @@ def main():
     # =========================================================================
     # ESTUDIO 2: EMBUDO PARETO DE LAS 10 ARQUITECTURAS (A1-A10)
     # =========================================================================
-    print("\n=== ESTUDIO 2: EMBUDO PARETO QAT INTEGER-ONLY (A1-A10) ===")
+    print(f"\n=== ESTUDIO 2: EMBUDO PARETO QAT INTEGER-ONLY {q_label} (W{args.weight_bits}/A{args.act_bits}/X{args.input_bits}) ===")
     X_train_full, Y_train_full = data["X"][train_full_mask], data["Y"][train_full_mask]
 
+    selected_archs = args.archs if args.archs else list(ARCHITECTURES.keys())
     pareto_rows = []
-    for aid, spec in ARCHITECTURES.items():
+    for aid in selected_archs:
+        spec = ARCHITECTURES[aid]
         res = train_single_architecture(
             arch_id=aid,
             X_train_raw=X_train_full,
@@ -485,6 +502,9 @@ def main():
             batch_size=args.batch_size,
             seed=args.seed,
             error_headroom=args.error_headroom,
+            weight_bits=args.weight_bits,
+            act_bits=args.act_bits,
+            input_bits=args.input_bits,
         )
         cl = evaluate_closed_loop_mujoco(res["int_model"], res["in_quant"], test_segments, sim) if has_closed_loop else {
             "cl_rmse_mrad": None, "cl_max_err_mrad": None, "cl_max_torque_rate_nms": None, "cl_collisions": None, "cl_stable": None
@@ -502,6 +522,9 @@ def main():
             "family": spec.family,
             "hidden": "->".join(str(x) for x in spec.hidden_dims) + (" (skip)" if spec.is_residual else ""),
             "params": spec.total_params,
+            "weight_bits": args.weight_bits,
+            "act_bits": args.act_bits,
+            "input_bits": args.input_bits,
             "weights_int8": spec.total_weights,
             "biases_int32": spec.total_biases,
             "bram_kb": round(mem["total_bram_bytes"] / 1024.0, 2),
@@ -528,7 +551,7 @@ def main():
         print(
             f"  {aid:3s} ({row['hidden']:16s}) | BRAM={row['bram_kb']:6.2f} KB | "
             f"Tr={row['int_train_rmse_nm']:.4f} | FP32={row['fp32_test_rmse_nm']:.4f} -> "
-            f"INT8={row['int_test_rmse_nm']:.4f} Nm (gap={row['overfit_gap']:.2f}x, par={row['parity_rmse_nm']:.5f}){cl_str} | "
+            f"{q_label}={row['int_test_rmse_nm']:.4f} Nm (gap={row['overfit_gap']:.2f}x, par={row['parity_rmse_nm']:.5f}){cl_str} | "
             f"{row['train_s']:4.1f}s"
         )
 

@@ -202,12 +202,14 @@ int main(int argc, char** argv) {
 
   if (only_mode == "all" || only_mode == "int8") {
     std::array<int8_t, 35> in_q{};
-    for (std::size_t i = 0; i < 35; ++i) in_q[i] = static_cast<int8_t>((i * 7) % 100 - 50);
-    r_int8 = run_bench("3. QNN INT8 (0 LSB)", int8_eng.flops_per_inf(), int8_eng.intops_per_inf(), [&]() {
+    const int qm = int8_eng.q_in_max();
+    for (std::size_t i = 0; i < 35; ++i) in_q[i] = static_cast<int8_t>(std::clamp<int>((static_cast<int>(i) * 7) % (2 * qm + 1) - qm, -qm, qm));
+    const std::string q_lbl = "3. QNN INT" + std::to_string(int8_eng.weight_bits()) + " (0 LSB)";
+    r_int8 = run_bench(q_lbl, int8_eng.flops_per_inf(), int8_eng.intops_per_inf(), [&]() {
       std::array<int16_t, 7> out{};
       int64_t acc = 0;
       for (uint64_t k = 0; k < iters; ++k) {
-        in_q[0] = static_cast<int8_t>((k & 127) - 64);
+        in_q[0] = static_cast<int8_t>((static_cast<int>(k) % (2 * qm + 1)) - qm);
         int8_eng.infer(in_q, out);
         acc += out[0];
       }

@@ -46,6 +46,11 @@ class Int8BitExactEngine {
   bool load_from_dir(const std::string& arch_dir, std::string* err_out = nullptr) {
     layers_.clear();
     parallel_p_ = 16;
+    weight_bits_ = 8;
+    act_bits_ = 8;
+    input_bits_ = 8;
+    act_max_ = 255;
+    q_in_max_ = 127;
 
     const std::string svh_path = arch_dir + "/arch_params.svh";
     std::ifstream svh(svh_path);
@@ -81,6 +86,11 @@ class Int8BitExactEngine {
     }
     parallel_p_ = static_cast<int>(params["ARCH_PARALLEL_P"]);
     const int num_layers = static_cast<int>(params["NUM_LAYERS"]);
+    if (params.count("WEIGHT_BITS")) weight_bits_ = static_cast<int>(params["WEIGHT_BITS"]);
+    if (params.count("ACT_BITS"))    act_bits_    = static_cast<int>(params["ACT_BITS"]);
+    if (params.count("INPUT_BITS"))  input_bits_  = static_cast<int>(params["INPUT_BITS"]);
+    act_max_  = params.count("ACT_MAX")  ? static_cast<int>(params["ACT_MAX"])  : ((1 << act_bits_) - 1);
+    q_in_max_ = params.count("Q_IN_MAX") ? static_cast<int>(params["Q_IN_MAX"]) : ((1 << (input_bits_ - 1)) - 1);
     layers_.resize(static_cast<std::size_t>(num_layers));
 
     int max_hidden = 35;
@@ -116,11 +126,11 @@ class Int8BitExactEngine {
     return true;
   }
 
-  // Inferencia 100% entera sin asignaciones dinámicas: 35 x int8 -> 7 x int16 (1/256 Nm)
+  // Inferencia 100% entera sin asignaciones dinámicas: 35 x int{INPUT_BITS} -> 7 x int16 (1/256 Nm)
   void infer(const std::array<int8_t, 35>& in_vec, std::array<int16_t, 7>& out_i16) const noexcept {
-    // Capa 1 (entrada int8 con signo)
+    // Capa 1 (entrada entera con signo acotada a [-q_in_max_, +q_in_max_])
     const auto& L0 = layers_[0];
-    run_layer_i8(L0, in_vec.data(), buf_a_.data(), out_i16.data());
+    run_layer_i8(L0, in_vec.data(), buf_a_.data(), out_i16.data(), act_max_, q_in_max_);
     if (L0.is_output) return;
 
     // Guardar activaciones de capa 1 por si la capa 2 tiene atajo residual (A9)
@@ -133,7 +143,7 @@ class Int8BitExactEngine {
     for (std::size_t idx = 1; idx < layers_.size(); ++idx) {
       const auto& L = layers_[idx];
       const uint8_t* skip_ptr = L.has_skip ? skip_buf_.data() : nullptr;
-      run_layer_u8(L, cur_in, skip_ptr, cur_out, out_i16.data());
+      run_layer_u8(L, cur_in, skip_ptr, cur_out, out_i16.data(), act_max_);
       std::swap(cur_in, cur_out);
     }
   }
@@ -179,15 +189,23 @@ class Int8BitExactEngine {
   }
 
   std::size_t num_layers() const noexcept { return layers_.size(); }
+  int weight_bits() const noexcept { return weight_bits_; }
+  int act_bits() const noexcept { return act_bits_; }
+  int input_bits() const noexcept { return input_bits_; }
+  int act_max() const noexcept { return act_max_; }
+  int q_in_max() const noexcept { return q_in_max_; }
 
+  // Memoria empaquetada exacta a `weight_bits_` bits por peso + sesgos int32 + metadatos
   std::size_t bram_bytes() const noexcept {
+    std::size_t total_w = 0;
     std::size_t bytes = 0;
     for (const auto& L : layers_) {
-      bytes += L.weights.size() * sizeof(int8_t);
+      total_w += L.weights.size();
       bytes += L.biases.size() * sizeof(int32_t);
       bytes += 8;  // metadatos M0 + shift por capa
     }
-    return bytes;
+    const std::size_t w_packed = (total_w * static_cast<std::size_t>(weight_bits_) + 7U) / 8U;
+    return w_packed + bytes;
   }
 
   // En el núcleo entero (emulador 0 LSB / FPGA) hay exactamente 0 FLOPs
@@ -307,18 +325,22 @@ class Int8BitExactEngine {
       const Int8Layer& L,
       const int8_t* x_in,
       uint8_t* out_u8,
-      int16_t* out_i16) noexcept {
+      int16_t* out_i16,
+      int act_max,
+      int q_in_max) noexcept {
     const int64_t half = int64_t{1} << (L.shift - 1);
+    const int64_t a_lim = static_cast<int64_t>(act_max);
     for (int j = 0; j < L.out_dim; ++j) {
       int32_t acc = L.biases[static_cast<std::size_t>(j)];
       const int8_t* w_row = L.weights.data() + static_cast<std::size_t>(j * L.in_dim);
       for (int i = 0; i < L.in_dim; ++i) {
-        acc += static_cast<int32_t>(w_row[i]) * static_cast<int32_t>(x_in[i]);
+        const int32_t xi = std::clamp<int32_t>(static_cast<int32_t>(x_in[i]), -q_in_max, q_in_max);
+        acc += static_cast<int32_t>(w_row[i]) * xi;
       }
       if (!L.is_output) {
         if (acc < 0) acc = 0;
         const int64_t q = arith_rshift64(static_cast<int64_t>(acc) * L.m0 + half, L.shift);
-        out_u8[j] = static_cast<uint8_t>(std::clamp<int64_t>(q, 0, 255));
+        out_u8[j] = static_cast<uint8_t>(std::clamp<int64_t>(q, 0, a_lim));
       } else {
         const int64_t q = arith_rshift64(static_cast<int64_t>(acc) * L.m0 + half, L.shift);
         out_i16[j] = static_cast<int16_t>(std::clamp<int64_t>(q, -32767, 32767));
@@ -331,9 +353,11 @@ class Int8BitExactEngine {
       const uint8_t* x_in,
       const uint8_t* skip_in,
       uint8_t* out_u8,
-      int16_t* out_i16) noexcept {
+      int16_t* out_i16,
+      int act_max) noexcept {
     const int64_t half = int64_t{1} << (L.shift - 1);
     const int64_t half_skip = int64_t{1} << (L.shift_skip - 1);
+    const int64_t a_lim = static_cast<int64_t>(act_max);
     for (int j = 0; j < L.out_dim; ++j) {
       int32_t acc = L.biases[static_cast<std::size_t>(j)];
       const int8_t* w_row = L.weights.data() + static_cast<std::size_t>(j * L.in_dim);
@@ -346,7 +370,7 @@ class Int8BitExactEngine {
         if (L.has_skip && skip_in != nullptr) {
           q += arith_rshift64(static_cast<int64_t>(skip_in[j]) * L.m0_skip + half_skip, L.shift_skip);
         }
-        out_u8[j] = static_cast<uint8_t>(std::clamp<int64_t>(q, 0, 255));
+        out_u8[j] = static_cast<uint8_t>(std::clamp<int64_t>(q, 0, a_lim));
       } else {
         const int64_t q = arith_rshift64(static_cast<int64_t>(acc) * L.m0 + half, L.shift);
         out_i16[j] = static_cast<int16_t>(std::clamp<int64_t>(q, -32767, 32767));
@@ -355,6 +379,11 @@ class Int8BitExactEngine {
   }
 
   int parallel_p_ = 16;
+  int weight_bits_ = 8;
+  int act_bits_ = 8;
+  int input_bits_ = 8;
+  int act_max_ = 255;
+  int q_in_max_ = 127;
   std::vector<Int8Layer> layers_;
   mutable std::vector<uint8_t> buf_a_;
   mutable std::vector<uint8_t> buf_b_;

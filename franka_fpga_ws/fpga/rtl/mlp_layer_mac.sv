@@ -26,6 +26,7 @@ module mlp_layer_mac #(
     parameter bit    HAS_SKIP       = 1'b0,
     parameter int    M0_SKIP        = 0,
     parameter int    SHIFT_SKIP     = 1,
+    parameter int    ACT_MAX        = 255,
     parameter string W_MEM_FILE     = "",
     parameter string B_MEM_FILE     = ""
 ) (
@@ -152,11 +153,11 @@ module mlp_layer_mac #(
             total_val = shifted_main;
         end
 
-        // Saturación uint8 [0, 255] para capas ocultas
+        // Saturación sin signo [0, ACT_MAX] para capas ocultas (255=UINT8, 63=UINT6, 15=UINT4)
         if (total_val < 64'sd0) begin
             rescaled_u8 = 8'd0;
-        end else if (total_val > 64'sd255) begin
-            rescaled_u8 = 8'd255;
+        end else if (total_val > 64'(ACT_MAX)) begin
+            rescaled_u8 = ACT_MAX[7:0];
         end else begin
             rescaled_u8 = total_val[7:0];
         end

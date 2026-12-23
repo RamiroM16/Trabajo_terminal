@@ -87,25 +87,37 @@ ARCHITECTURES: Dict[str, ArchSpec] = {
 
 
 class QATControllerNet(nn.Module):
-    """Red neuronal parametrizable con soporte FP32 y QAT Integer-Only bit-exacto."""
+    """Red neuronal parametrizable con soporte FP32 y QAT Integer-Only bit-exacto (INT8/INT6/INT4)."""
 
-    def __init__(self, arch_id: str, s_in: float = S_IN_FIXED, s_out: float = S_OUT_FIXED):
+    def __init__(
+        self,
+        arch_id: str,
+        s_in: float = None,
+        s_out: float = S_OUT_FIXED,
+        weight_bits: int = 8,
+        act_bits: int = 8,
+        input_bits: int = 8,
+    ):
         super().__init__()
         self.spec = ARCHITECTURES[arch_id]
         self.arch_id = arch_id
-        self.s_in = float(s_in)
+        self.weight_bits = int(weight_bits)
+        self.act_bits = int(act_bits)
+        self.input_bits = int(input_bits)
+        q_in_max = (1 << (self.input_bits - 1)) - 1
+        self.s_in = float(1.0 / q_in_max) if s_in is None else float(s_in)
         self.s_out = float(s_out)
         self.qat_enabled = False
 
-        self.in_quant = SymmetricInputQuant(scale=self.s_in)
+        self.in_quant = SymmetricInputQuant(scale=self.s_in, input_bits=self.input_bits)
         self.layers = nn.ModuleList()
         self.acts = nn.ModuleList()
 
         dims = self.spec.layer_dims
         for idx, (in_d, out_d) in enumerate(dims):
-            self.layers.append(QATLinear(in_d, out_d))
+            self.layers.append(QATLinear(in_d, out_d, weight_bits=self.weight_bits))
             if idx < len(dims) - 1:
-                self.acts.append(Uint8ReLUQuant())
+                self.acts.append(Uint8ReLUQuant(act_bits=self.act_bits))
 
         self.register_buffer("out_scale", torch.tensor(self.s_out, dtype=torch.float32))
 
@@ -132,9 +144,10 @@ class QATControllerNet(nn.Module):
             else:
                 # Cuantización hardware-exacta de ambas ramas a la escala S2 antes de sumar
                 s2 = self.acts[1].scale
-                q_u2 = ste_round(u2 / s2).clamp(0.0, 255.0)
-                q_h1 = ste_round(h1 / s2).clamp(0.0, 255.0)
-                h2 = (q_u2 + q_h1).clamp(0.0, 255.0) * s2
+                a_max = self.acts[1].q_max
+                q_u2 = ste_round(u2 / s2).clamp(0.0, a_max)
+                q_h1 = ste_round(h1 / s2).clamp(0.0, a_max)
+                h2 = (q_u2 + q_h1).clamp(0.0, a_max) * s2
 
             out = self.layers[2](h2, self.acts[1].scale)
         else:
@@ -181,12 +194,13 @@ class QATControllerNet(nn.Module):
         exported_layers: List[IntegerLayerSpec] = []
         in_scale = float(self.in_quant.scale.item())
 
+        w_max = (1 << (self.weight_bits - 1)) - 1
         for idx, layer in enumerate(self.layers):
             W = layer.weight.detach().cpu().numpy().astype(np.float64)
             b = layer.bias.detach().cpu().numpy().astype(np.float64)
 
-            s_w = max(float(np.max(np.abs(W))), 1e-7) / 127.0
-            W_int8 = np.clip(np.round(W / s_w), -127, 127).astype(np.int8)
+            s_w = max(float(np.max(np.abs(W))), 1e-7) / float(w_max)
+            W_int8 = np.clip(np.round(W / s_w), -w_max, w_max).astype(np.int8)
             s_acc = in_scale * s_w
             b_int32 = np.clip(np.round(b / s_acc), -2147483647, 2147483647).astype(np.int32)
 
@@ -228,7 +242,14 @@ class QATControllerNet(nn.Module):
                 )
                 in_scale = out_scale
 
-        return IntegerOnlyModel(arch_id=self.arch_id, layers=exported_layers, s_out=self.s_out)
+        return IntegerOnlyModel(
+            arch_id=self.arch_id,
+            layers=exported_layers,
+            s_out=self.s_out,
+            weight_bits=self.weight_bits,
+            act_bits=self.act_bits,
+            input_bits=self.input_bits,
+        )
 
 
 if __name__ == "__main__":

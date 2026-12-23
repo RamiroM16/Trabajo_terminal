@@ -73,11 +73,14 @@ def export_architecture(
     n_layers = len(int_model.layers)
     assert 2 <= n_layers <= 5, f"Número de capas no soportado: {n_layers}"
 
-    # 1. Exportar input_scaler.txt (70 floats: 35 mu + 35 k) para C++ libfranka
+    # 1. Exportar input_scaler.txt (35 mu + 35 k + q_in_max opcional) para C++ libfranka
+    q_in_max = int_model.q_in_max
+    act_max = int_model.act_max
     scaler_txt = out_dir / "input_scaler.txt"
     with open(scaler_txt, "w", encoding="utf-8") as f:
         f.write(" ".join(f"{v:.10e}" for v in in_quant.mu) + "\n")
         f.write(" ".join(f"{v:.10e}" for v in in_quant.k) + "\n")
+        f.write(f"{q_in_max}\n")
 
     # 2. Exportar archivos .mem de pesos (empaquetados a P lanes) y sesgos por capa
     layer_meta = []
@@ -113,7 +116,8 @@ def export_architecture(
     # 3. Generar cabecera SystemVerilog `arch_params.svh` parametrizando hasta 5 capas
     svh_lines = [
         f"// Generado automáticamente por export_to_fpga.py para arquitectura {arch_id}",
-        f"// Aritmética 100% entera: entrada int8, pesos int8, post-ReLU uint8, salida int16 (1 LSB = 1/256 Nm)",
+        f"// Aritmética 100% entera: entrada int{int_model.input_bits}, pesos int{int_model.weight_bits}, "
+        f"post-ReLU uint{int_model.act_bits} [0..{act_max}], salida int16 (1 LSB = 1/256 Nm)",
         f"`ifndef ARCH_PARAMS_SVH",
         f"`define ARCH_PARAMS_SVH",
         f"",
@@ -121,6 +125,12 @@ def export_architecture(
         f"localparam int NUM_LAYERS = {n_layers};",
         f"localparam int INPUT_DIM  = 35;",
         f"localparam int OUTPUT_DIM = 7;",
+        f"localparam int WEIGHT_BITS = {int_model.weight_bits};",
+        f"localparam int ACT_BITS    = {int_model.act_bits};",
+        f"localparam int INPUT_BITS  = {int_model.input_bits};",
+        f"localparam int ACT_MAX     = {act_max};",
+        f"localparam int Q_IN_MAX    = {q_in_max};",
+        f"`define ARCH_ACT_MAX {act_max}",
         f"",
     ]
 
@@ -168,11 +178,11 @@ def export_architecture(
     chosen = rng.choice(len(X_test), size=min(n_test_vectors - 3, len(X_test)), replace=False)
     q_in_samples = in_quant.quantize_int8(X_test[chosen])
 
-    # Añadir 3 casos de frontera explícitos: todo ceros, todo +127, todo -127
+    # Añadir 3 casos de frontera explícitos: todo ceros, todo +q_in_max, todo -q_in_max
     edge_cases = np.vstack([
         np.zeros((1, 35), dtype=np.int8),
-        np.full((1, 35), 127, dtype=np.int8),
-        np.full((1, 35), -127, dtype=np.int8),
+        np.full((1, 35), q_in_max, dtype=np.int8),
+        np.full((1, 35), -q_in_max, dtype=np.int8),
     ])
     q_in_all = np.vstack([edge_cases, q_in_samples])  # (N, 35) int8
     q_gold_all = int_model.forward_int16(q_in_all)    # (N, 7) int16 exacto
@@ -195,6 +205,11 @@ def export_architecture(
     mem = int_model.memory_breakdown_bytes()
     meta = {
         "arch_id": arch_id,
+        "weight_bits": int_model.weight_bits,
+        "act_bits": int_model.act_bits,
+        "input_bits": int_model.input_bits,
+        "act_max": act_max,
+        "q_in_max": q_in_max,
         "parallel_p": parallel_p,
         "num_layers": n_layers,
         "n_test_vectors": len(q_in_all),

@@ -62,7 +62,7 @@ bool parse_mode(const std::string& s, RunMode& out) {
   return false;
 }
 
-// Carga opcional de escaladores offline (mu, k) desde archivo de texto de 70 floats (35 mu + 35 k)
+// Carga opcional de escaladores offline (mu, k) desde archivo de texto (35 mu + 35 k + q_max opcional)
 bool load_input_scaler_txt(const std::string& path, panda_ctrl::OfflineInputScaler& scaler) {
   std::ifstream ifs(path);
   if (!ifs.is_open()) return false;
@@ -71,6 +71,11 @@ bool load_input_scaler_txt(const std::string& path, panda_ctrl::OfflineInputScal
   }
   for (std::size_t i = 0; i < 35; ++i) {
     if (!(ifs >> scaler.k[i])) return false;
+  }
+  scaler.q_max = 127;
+  int qm = 127;
+  if (ifs >> qm && qm >= 1 && qm <= 127) {
+    scaler.q_max = qm;
   }
   return true;
 }
