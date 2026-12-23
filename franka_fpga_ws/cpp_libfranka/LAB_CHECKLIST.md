@@ -229,19 +229,16 @@ sudo chrt -f 50 ./nn_udp_server --mode int4 --arch-dir ../../fpga/generated_real
 
 ---
 
-### Paso 6.3 — Micro-Benchmark Energético Intel RAPL para `INT6` e `INT4` (~40 s en total)
+### Paso 6.3 — Micro-Benchmark Energético Nivel 1 (Control Tradicional COMPLETO `libfranka::Model` vs. `FP32` vs. `INT8` vs. `INT6` vs. `INT4`, ~90 s sin mover el brazo)
+Con el Panda encendido y FCI accesible en `172.16.0.2` (**solo lectura `loadModel() + readOnce()`, cero movimiento del brazo**), corre el script unificado que fija el gobernador en `performance` y mide bajo la **misma $P_{\text{idle}}$ en Intel RAPL** el costo real completo del controlador tradicional (`model.mass + model.coriolis + PD`) frente a los 4 niveles neuronales en las 6 arquitecturas:
 ```bash
-for a in A1 A2 A3 A4 A9 A10; do
-  sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v3_int6/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench_int6.csv
-done
-for a in A1 A2 A3 A4 A9 A10; do
-  sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v3_int4/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench_int4.csv
-done
+sudo bash ../run_lab_energy_sweep.sh 172.16.0.2
 ```
+Esto genera automáticamente `lab_energy_nivel1_completo.csv` (tabla maestra con `µs/inf`, `µJ/inf`, `%` ahorro energético vs. Tradicional completo y vs. `FP32`, y aceleración `×`).
 
 ### Paso 6.4 — Qué archivos respaldar al terminar la sesión
 Copia a `franka_fpga_ws/data/` (o memoria USB) todos los nuevos:
 - `bench_int6_cpu_*_s999_v3.csv` + `.stats.json`
 - `bench_int4_cpu_*_s999_v3.csv` + `.stats.json` (y `shadow_int4_*.csv`)
 - `nn_server_runs.csv` + `nn_server_int6_*.stats.json` + `nn_server_int4_*.stats.json`
-- `lab_cpu_microbench_int6.csv` y `lab_cpu_microbench_int4.csv`
+- `lab_energy_nivel1_completo.csv` y `lab_cpu_microbench_v3_full.csv`
