@@ -155,3 +155,93 @@ MPLCONFIGDIR=/tmp/mpl franka_fpga_ws/.venv/bin/python franka_fpga_ws/ml_qat/eval
            "QNN INT8 CPU (0 LSB)=bench_int8_cpu_A4_s999.csv" \
     --out-dir franka_fpga_ws/ml_qat/lab_benchmarks
 ```
+
+---
+
+## 6. Sesión de Segundo y Tercer Nivel de Precisión en Laboratorio (`INT6` e `INT4`, v3 con holgura `2.5×`)
+
+Cumple directamente con el estudio multinivel de OE3/OE4/OE5 (**`FP32` vs. `INT8` vs. `INT6` vs. `INT4`**, `0 LSB` en Verilator y C++).
+
+### Paso 6.0 — Preparación obligatoria en la NUC (Determinismo RT — hallazgo Etapa 6f)
+1. Actualizar repositorio y recompilar **todos** los binarios (incluye soporte nativo `--mode int6` y `--mode int4`):
+```bash
+git pull origin analyze_current_project
+cd franka_fpga_ws/cpp_libfranka/build
+cmake .. && make -j$(nproc)
+./test_offline_logic
+```
+2. **Fijar gobernador de CPU en `performance`** (evita el *throttling* `powersave` y el bloqueo de `11 ms` detectado en Etapa 6f):
+```bash
+echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+```
+3. **Verificación rápida del enlace antes de mover el brazo:**
+   - **CRÍTICO:** `--mode`, `--arch-dir` y `--scaler` **SIEMPRE deben corresponder a la misma carpeta y precisión** (`generated_real_v3_int6` con `--mode int6`, y `generated_real_v3_int4` con `--mode int4`), ya que `input_scaler.txt` lleva el factor `k = q_max / r` (`q_max = 31` en INT6, `q_max = 7` en INT4).
+
+---
+
+### Paso 6.1 — Corridas Físicas `INT6` (`W6/A6/X6`, `0.0000 %` saturación en `s999`, `0` pasos `> 2.5 Nm`)
+**Prioridad recomendada:** primero **`A4`** y **`A1`** (frontera de Pareto INT6: `8.92 KB` y `2.04 KB`), luego **`A9, A2, A3, A10`**.
+
+Para cada arquitectura `A` (`A4`, `A1`, `A9`, `A2`, `A3`, `A10`):
+
+**Terminal 1 (Servidor UDP en tiempo real `SCHED_FIFO`):**
+```bash
+sudo chrt -f 50 ./nn_udp_server --mode int6 --arch-dir ../../fpga/generated_real_v3_int6/A4 --port 5005
+```
+*(Verifica que imprima `[SELF-TEST INT6 (W6/A6/X6)] ... MaxErr=0 LSB | PASS_0_LSB` antes de lanzar Terminal 2.)*
+
+**Terminal 2 (Controlador físico en el Franka Panda):**
+- Primera corrida de verificación (`A4` en modo sombra 30 s, opcional para confirmar UDP sano):
+```bash
+./panda_controller 172.16.0.2 SHADOW --duration 30 --seed 999 --fpga-ip 127.0.0.1 \
+  --scaler ../../fpga/generated_real_v3_int6/A4/input_scaler.txt \
+  --out shadow_int6_A4_v3.csv
+```
+- Control autónomo oficial (2 min, `--seed 999`, repetir cambiando `A4` por `A1`, `A9`, `A2`, `A3`, `A10`):
+```bash
+./panda_controller 172.16.0.2 FPGA_CONTROL --duration 120 --seed 999 --fpga-ip 127.0.0.1 \
+  --scaler ../../fpga/generated_real_v3_int6/A4/input_scaler.txt \
+  --out bench_int6_cpu_A4_s999_v3.csv
+```
+*(Al terminar cada corrida, detén Terminal 1 con `Ctrl+C` para que guarde automáticamente su `nn_server_int6_<ARCH>_<TS>.stats.json` y registre la fila en `nn_server_runs.csv`.)*
+
+---
+
+### Paso 6.2 — Corridas Físicas `INT4` (`W4/A4/X4`, codo de degradación en 4 bits)
+> **Nota de seguridad (verificado offline sobre `s999`):** en `INT4` (`q_max = 7`, sólo 15 niveles por canal), **`A4` (`6.29 KB`)** es la más precisa (`0.352 Nm`, sólo 3 pasos rozan `2.63 Nm`), mientras que `A1` y `A9` exceden `2.5 Nm` en 32–134 pasos y probablemente dispararán el Watchdog en autónomo (lo cual también es evidencia válida y segura del límite físico de 4 bits). **Corre SIEMPRE `SHADOW` primero y empieza por `A4`.**
+
+**Terminal 1 (Servidor UDP RT en modo `int4`):**
+```bash
+sudo chrt -f 50 ./nn_udp_server --mode int4 --arch-dir ../../fpga/generated_real_v3_int4/A4 --port 5005
+```
+
+**Terminal 2 (Primero `SHADOW` 30 s, luego `FPGA_CONTROL` en `A4` con botón de paro en mano):**
+```bash
+./panda_controller 172.16.0.2 SHADOW --duration 30 --seed 999 --fpga-ip 127.0.0.1 \
+  --scaler ../../fpga/generated_real_v3_int4/A4/input_scaler.txt \
+  --out shadow_int4_A4_v3.csv
+
+./panda_controller 172.16.0.2 FPGA_CONTROL --duration 120 --seed 999 --fpga-ip 127.0.0.1 \
+  --scaler ../../fpga/generated_real_v3_int4/A4/input_scaler.txt \
+  --out bench_int4_cpu_A4_s999_v3.csv
+```
+*(Si `A4` completa sin Watchdog o con rescate limpio, puedes repetir con `A9` y `A1` para documentar experimentalmente el umbral de fallo de 4 bits frente a la estabilidad total de 6 y 8 bits.)*
+
+---
+
+### Paso 6.3 — Micro-Benchmark Energético Intel RAPL para `INT6` e `INT4` (~40 s en total)
+```bash
+for a in A1 A2 A3 A4 A9 A10; do
+  sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v3_int6/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench_int6.csv
+done
+for a in A1 A2 A3 A4 A9 A10; do
+  sudo ./energy_microbench --arch-dir ../../fpga/generated_real_v3_int4/$a --iters 500000 --idle-sec 5 --csv lab_cpu_microbench_int4.csv
+done
+```
+
+### Paso 6.4 — Qué archivos respaldar al terminar la sesión
+Copia a `franka_fpga_ws/data/` (o memoria USB) todos los nuevos:
+- `bench_int6_cpu_*_s999_v3.csv` + `.stats.json`
+- `bench_int4_cpu_*_s999_v3.csv` + `.stats.json` (y `shadow_int4_*.csv`)
+- `nn_server_runs.csv` + `nn_server_int6_*.stats.json` + `nn_server_int4_*.stats.json`
+- `lab_cpu_microbench_int6.csv` y `lab_cpu_microbench_int4.csv`

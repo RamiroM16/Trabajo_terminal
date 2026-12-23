@@ -302,10 +302,15 @@ def plot_data_sufficiency(df_suf: pd.DataFrame, out_path: Path, has_closed_loop:
     plt.close(fig)
 
 
-def plot_pareto_funnel(df: pd.DataFrame, out_path: Path, has_closed_loop: bool = True) -> None:
+def plot_pareto_funnel(
+    df: pd.DataFrame,
+    out_path: Path,
+    has_closed_loop: bool = True,
+    q_label: str = "INT8",
+) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(13.0, 5.2))
     src_lbl = "Dataset Real Franka Panda 7 GDL" if not has_closed_loop else "Franka Panda 7 GDL (Simulación 1 kHz)"
-    fig.suptitle(f"Embudo Experimental de 10 Arquitecturas QAT Integer-Only — {src_lbl}", fontweight="bold")
+    fig.suptitle(f"Embudo Experimental de 10 Arquitecturas QAT Integer-Only ({q_label}) — {src_lbl}", fontweight="bold")
 
     fam_colors = {
         "1. Ultraligera": "#0EA5E9",
@@ -334,8 +339,8 @@ def plot_pareto_funnel(df: pd.DataFrame, out_path: Path, has_closed_loop: bool =
         axes[0].plot(px, py, "--", color="#1E293B", alpha=0.75, linewidth=1.6, label="Frontera de Pareto")
 
     axes[0].set_xscale("log")
-    axes[0].set_xlabel("Memoria BRAM exacta (pesos INT8 + sesgos INT32) [KB, escala log]")
-    axes[0].set_ylabel("RMSE de Par en Test (Integer-Only INT8) [Nm]")
+    axes[0].set_xlabel(f"Memoria BRAM exacta (pesos {q_label} + sesgos INT32) [KB, escala log]")
+    axes[0].set_ylabel(f"RMSE de Par en Test (Integer-Only {q_label}) [Nm]")
     axes[0].set_title("Precisión Offline vs. Huella en BRAM")
     axes[0].grid(True, which="both", alpha=0.3)
     axes[0].legend()
@@ -357,8 +362,8 @@ def plot_pareto_funnel(df: pd.DataFrame, out_path: Path, has_closed_loop: bool =
         axes[1].set_ylabel("RMSE en Lazo Cerrado MuJoCo 1 kHz [mrad]")
         axes[1].set_title("Seguimiento en Lazo Cerrado vs. Latencia FPGA")
     else:
-        axes[1].set_ylabel("RMSE de Par en Test Real (INT8) [Nm]")
-        axes[1].set_title("Error de Par Real (INT8) vs. Latencia FPGA")
+        axes[1].set_ylabel(f"RMSE de Par en Test Real ({q_label}) [Nm]")
+        axes[1].set_title(f"Error de Par Real ({q_label}) vs. Latencia FPGA")
     axes[1].grid(True, which="both", alpha=0.3)
 
     fig.tight_layout()
@@ -557,9 +562,9 @@ def main():
 
     df_pareto = pd.DataFrame(pareto_rows)
     df_pareto.to_csv(out_dir / "pareto_10_architectures.csv", index=False)
-    plot_pareto_funnel(df_pareto, out_dir / "pareto_10_architectures.png", has_closed_loop=has_closed_loop)
+    plot_pareto_funnel(df_pareto, out_dir / "pareto_10_architectures.png", has_closed_loop=has_closed_loop, q_label=q_label)
 
-    # Identificar automáticamente la Frontera de Pareto (menor BRAM y menor INT8 RMSE)
+    # Identificar automáticamente la Frontera de Pareto (menor BRAM y menor RMSE)
     pareto_ids = []
     best_rmse = float("inf")
     for _, r in df_pareto.sort_values("bram_kb").iterrows():
@@ -573,7 +578,7 @@ def main():
         "architectures": pareto_rows,
     }
     (out_dir / "summary_report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"\nFrontera de Pareto (BRAM vs INT8 RMSE): {pareto_ids}")
+    print(f"\nFrontera de Pareto (BRAM vs {q_label} RMSE): {pareto_ids}")
     print(f"Resultados y gráficas guardados en: {out_dir}")
 
 

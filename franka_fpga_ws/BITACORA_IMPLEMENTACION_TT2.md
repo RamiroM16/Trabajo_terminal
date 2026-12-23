@@ -235,6 +235,21 @@ Entrenamiento ejecutado en **NVIDIA GeForce RTX 4070 Ti (12 GB)** con PyTorch `2
 
 ---
 
+## Etapa 6g — Entrenamiento, Exportación RTL y Verificación `0 LSB` de Precisión Multinivel (`INT6` e `INT4`, holgura `2.5×`)
+
+- **Soporte paramétrico integral `W/A/X` (`8/6/4` bits) y ejecución de [`run_int6_desktop_pipeline.sh`](run_int6_desktop_pipeline.sh) en RTX 4070 Ti:**
+  - **Nivel `INT6` (`W6/A6/X6`, `q_max = 31`, [`ml_qat/results_real_v3_int6/`](ml_qat/results_real_v3_int6/) y [`fpga/generated_real_v3_int6/`](fpga/generated_real_v3_int6/)):**
+    - Frontera de Pareto: **`A1`** (`2.04 KB` BRAM, `-79.3 %` vs. FP32, `0.2103 Nm`) y **`A4`** (**`8.92 KB` BRAM**, `-79.4 %` vs. FP32, **`0.2011 Nm`**, superando a `A10` `81.78 KB`: `0.2069 Nm`).
+    - Verificación *bit-exact* `0 LSB`: **6/6 arquitecturas (`A1, A2, A3, A4, A9, A10`)** con `MaxErr = 0 LSB` en Verilator 5.055 (`42,000` salidas) y en `nn_udp_server --mode int6 --self-test`.
+    - Margen sobre `171,600` pasos físicos inéditos (`--seed 999`): **`0.0000 %` saturación** y **`0` pasos `> 2.5 Nm` (Watchdog)** en `A1, A4, A9` (`A4`: `0.1962 Nm`, máx `1.83 Nm`) — listo para control autónomo físico en la NUC.
+  - **Nivel `INT4` (`W4/A4/X4`, `q_max = 7`, [`ml_qat/results_real_v3_int4/`](ml_qat/results_real_v3_int4/) y [`fpga/generated_real_v3_int4/`](fpga/generated_real_v3_int4/)):**
+    - Frontera de Pareto: `A1` (`1.46 KB`, `0.3905 Nm`), `A2` (`2.63 KB`, `0.3730 Nm`), `A3` (`3.17 KB`, `0.3685 Nm`), **`A4` (`6.29 KB`, `-85.5 %` vs. FP32, `0.3528 Nm`)** y `A9` (`11.68 KB`, `0.3528 Nm`).
+    - Verificación *bit-exact* `0 LSB`: **6/6 arquitecturas** aprobadas en Verilator 5.055 y C++ `--mode int4 --self-test`.
+    - Evidencia del **codo de degradación en 4 bits**: sobre `s999`, `INT4` presenta `0.41 %` recorte y error `0.352–0.385 Nm`, rozando el umbral Watchdog de `2.5 Nm` (`A4`: `3` pasos, máx `2.63 Nm`; `A9`: `32`; `A1`: `134`), delimitando empíricamente la frontera inferior de cuantización para control dinámico de par.
+- **Actualización de [`cpp_libfranka/LAB_CHECKLIST.md`](cpp_libfranka/LAB_CHECKLIST.md):** añadida Sección 6 con procedimiento RT (`performance` + `sudo chrt -f 50`) y comandos exactos para pruebas físicas `INT6`, `INT4` y micro-benchmark RAPL.
+
+---
+
 ## Próximas Etapas Pendientes
 - [ ] **Etapa 7 (Quartus + Tarjeta DE25-Nano):** Síntesis en Quartus Prime Pro de las candidatas reales v3 (`A1, A2, A3, A4, A9, A10`, usando [`fpga/generated_real_v3/`](fpga/generated_real_v3/)), reportes reales de ALMs, M20K, DSPs, $F_{\max}$ y Power Analyzer, carga del *bitstream* y validación física en `SHADOW` $\to$ `FPGA_CONTROL` (OE3–OE5).
 - [ ] **Etapa 8 (Documentación):** Redacción integral de `Documentacion/TT2/TT2.tex` integrando toda esta trazabilidad y los resultados experimentales físicos.
